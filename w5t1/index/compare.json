@@ -1,0 +1,30 @@
+[
+  {
+    "strategy": "fixed",
+    "count": 473,
+    "min_size": 19,
+    "median_size": 600,
+    "max_size": 600,
+    "over_limit": 0,
+    "sentence_breaks": 245,
+    "function_breaks": 170,
+    "table_breaks": 41,
+    "list_breaks": 4,
+    "no_heading": 139,
+    "no_signature": 36
+  },
+  {
+    "strategy": "structure",
+    "count": 303,
+    "min_size": 9,
+    "median_size": 606,
+    "max_size": 3650,
+    "over_limit": 9,
+    "sentence_breaks": 5,
+    "function_breaks": 27,
+    "table_breaks": 0,
+    "list_breaks": 0,
+    "no_heading": 24,
+    "no_signature": 26
+  }
+]
