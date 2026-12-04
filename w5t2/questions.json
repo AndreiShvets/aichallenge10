@@ -1,0 +1,63 @@
+[
+  {
+    "id": 1,
+    "question": "Какой порт слушает сервер chain в w4t5?",
+    "source": "w4t5/README.md",
+    "expected": [["8765"]]
+  },
+  {
+    "id": 2,
+    "question": "Какой порт слушает трекер в w4t5?",
+    "source": "w4t5/README.md",
+    "expected": [["8799"]]
+  },
+  {
+    "id": 3,
+    "question": "Каким символом отделяется префикс сервера от имени инструмента в w4t5?",
+    "source": "w4t5/README.md",
+    "expected": [["__", "двойное подчёркивание", "два подчёркивания"]]
+  },
+  {
+    "id": 4,
+    "question": "Сколько шагов агента w4t5 допускается за один запрос (MAX_STEPS)?",
+    "source": "w4t5/main.py",
+    "expected": [["8", "восемь"]]
+  },
+  {
+    "id": 5,
+    "question": "Какой размер окна и перекрытие у фиксированной нарезки в w5t1?",
+    "source": "w5t1/README.md",
+    "expected": [["600"], ["100"]]
+  },
+  {
+    "id": 6,
+    "question": "Какой лимит размера раздела у структурной нарезки в w5t1?",
+    "source": "w5t1/README.md",
+    "expected": [["1500 символов", "1500 символа", "1500 символ"]]
+  },
+  {
+    "id": 7,
+    "question": "Какая модель эмбеддингов используется в w5t1 и сколько у неё измерений?",
+    "source": "w5t1/README.md",
+    "expected": [["nomic-embed-text"], ["768"]]
+  },
+  {
+    "id": 8,
+    "question": "Почему в w5t1 эмбеддинги делаются не через GigaChat? Назовите код ошибки.",
+    "source": "w5t1/README.md",
+    "expected": [["402"]]
+  },
+  {
+    "id": 9,
+    "question": "На каком значении reasoning_effort GigaChat отвечает HTTP 422?",
+    "source": "AGENTS.md",
+    "also": ["w4t5/gigachat_client.py"],
+    "expected": [["max"]]
+  },
+  {
+    "id": 10,
+    "question": "Какие температуры сравниваются в w1t4?",
+    "source": "w1t4/README.md",
+    "expected": [["0.7"], ["1.2"]]
+  }
+]
