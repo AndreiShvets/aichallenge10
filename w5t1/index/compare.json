@@ -1,30 +1,30 @@
 [
   {
     "strategy": "fixed",
-    "count": 473,
+    "count": 487,
     "min_size": 19,
     "median_size": 600,
     "max_size": 600,
     "over_limit": 0,
-    "sentence_breaks": 245,
+    "sentence_breaks": 258,
     "function_breaks": 170,
-    "table_breaks": 41,
-    "list_breaks": 4,
-    "no_heading": 139,
+    "table_breaks": 44,
+    "list_breaks": 7,
+    "no_heading": 144,
     "no_signature": 36
   },
   {
     "strategy": "structure",
-    "count": 303,
+    "count": 323,
     "min_size": 9,
-    "median_size": 606,
+    "median_size": 616,
     "max_size": 3650,
-    "over_limit": 9,
+    "over_limit": 13,
     "sentence_breaks": 5,
     "function_breaks": 27,
     "table_breaks": 0,
     "list_breaks": 0,
-    "no_heading": 24,
+    "no_heading": 25,
     "no_signature": 26
   }
 ]

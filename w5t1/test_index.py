@@ -83,6 +83,12 @@ class ChunkingTest(unittest.TestCase):
         self.assertTrue(first.text.startswith("def first"))
         self.assertIn("return value + 1", first.text)
 
+    def test_python_module_level_code_is_not_lost(self) -> None:
+        chunks = chunk_structure(Document("code.py", "python", PYTHON))
+        self.assertTrue(any("import os" in chunk.text for chunk in chunks))
+        self.assertTrue(any("MAX_STEPS = 8" in chunk.text for chunk in chunk_structure(
+            Document("main.py", "python", "import os\n\nMAX_STEPS = 8\n\n\ndef run():\n    return 1\n"))))
+
     def test_long_section_is_split_by_paragraphs(self) -> None:
         paragraph = "слово " * 100
         body = "\n\n".join([paragraph] * 12)

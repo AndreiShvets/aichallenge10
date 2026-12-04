@@ -100,21 +100,27 @@ def _markdown_sections(text: str) -> list[tuple[str, str]]:
 
 
 def _python_sections(text: str) -> list[tuple[str, str]]:
-    """Каждая функция и класс верхнего уровня целиком, с декораторами и docstring."""
+    """Каждая функция и класс верхнего уровня целиком; остальной код модуля отдельным разделом.
+
+    Константы, импорты и if __name__ нужны для ответов о модуле (порты, лимиты), поэтому
+    не выбрасываются: они собираются в раздел module, строки в исходном порядке.
+    """
     lines = text.splitlines()
     try:
         tree = ast.parse(text)
     except SyntaxError:
         return [("", text)]
     sections: list[tuple[str, str]] = []
+    covered: set[int] = set()
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            start = min([node.lineno, *[d.lineno for d in node.decorator_list]]) - 1
-            body = "\n".join(lines[start:node.end_lineno])
-            sections.append((node.name, body))
-    if not sections:
-        sections.append(("", text))
-    return sections
+            start = min([node.lineno, *[d.lineno for d in node.decorator_list]])
+            covered.update(range(start, node.end_lineno + 1))
+            sections.append((node.name, "\n".join(lines[start - 1:node.end_lineno])))
+    module_lines = [line for number, line in enumerate(lines, start=1) if number not in covered and line.strip()]
+    if module_lines:
+        sections.insert(0, ("module", "\n".join(module_lines)))
+    return sections or [("", text)]
 
 
 def _split_long(body: str) -> list[str]:
