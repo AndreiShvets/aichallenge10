@@ -62,6 +62,10 @@ w3t4_*.csv
 w3t5_*.json
 w3t5_*.csv
 
+# Результаты прогонов w6t2
+w6t2_*.json
+w6t2_*.csv
+
 # ОС и редакторы
 Thumbs.db
 .DS_Store
