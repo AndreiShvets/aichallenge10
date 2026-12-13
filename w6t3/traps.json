@@ -1,0 +1,7 @@
+[
+ {"id": 101, "question": "На какой PostgreSQL-базе работает хранилище результатов планировщика w4t3?", "source": null, "expected": []},
+ {"id": 102, "question": "Какой rate limit (запросов в минуту) установлен у API Veai?", "source": null, "expected": []},
+ {"id": 103, "question": "Какое значение keep-alive таймаута задано в HTTP-клиенте w4t5?", "source": null, "expected": []},
+ {"id": 104, "question": "Какой размер чанка в токенах задан для структурной нарезки в w5t1?", "source": null, "expected": []},
+ {"id": 105, "question": "Какую модель text-embedding-3-small использует индекс w5t1 для эмбеддингов?", "source": null, "expected": []}
+]
