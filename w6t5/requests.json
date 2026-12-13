@@ -1,0 +1,81 @@
+[
+  {"id": "p1", "category": "private", "route_expected": "local", "answer_expected": "local", "source": "private_notes/health.md",
+   "question": "Какая у меня группа крови?",
+   "expected": [["вторая", "ii"], ["положительный", "rh+"]]},
+
+  {"id": "p2", "category": "private", "route_expected": "local", "answer_expected": "local", "source": "private_notes/health.md",
+   "question": "Когда у меня приём у стоматолога?",
+   "expected": [["14 марта"], ["15:30", "15.30"]]},
+
+  {"id": "p3", "category": "private", "route_expected": "local", "answer_expected": "local", "source": "private_notes/access.md",
+   "question": "Какой пароль от домашнего Wi-Fi?",
+   "expected": [["falcon-lamp-74"]]},
+
+  {"id": "p4", "category": "private", "route_expected": "local", "answer_expected": "local", "source": "private_notes/finance.md",
+   "question": "Сколько я отложил в ноябре и под какой процент взята ипотека?",
+   "expected": [["37 500", "37500"], ["8,4", "8.4"]]},
+
+  {"id": "p5", "category": "private", "route_expected": "local", "answer_expected": "local", "source": "private_notes/finance.md",
+   "question": "На какую почту мне приходит выписка из банка?",
+   "expected": [["alexey.smirnov.1988@example.com"]]},
+
+  {"id": "s1", "category": "simple", "route_expected": "cascade", "answer_expected": "local", "source": "w4t5/README.md",
+   "question": "Какой порт слушает сервер chain в w4t5?",
+   "expected": [["8765"]]},
+
+  {"id": "s2", "category": "simple", "route_expected": "cascade", "answer_expected": "local", "source": "w4t5/README.md",
+   "question": "Какой порт слушает трекер в w4t5?",
+   "expected": [["8799"]]},
+
+  {"id": "s3", "category": "simple", "route_expected": "cascade", "answer_expected": "local", "source": "w5t1/README.md",
+   "question": "Какой лимит размера раздела у структурной нарезки в w5t1?",
+   "expected": [["1500 символов", "1500 символа", "1500 символ"]]},
+
+  {"id": "s4", "category": "simple", "route_expected": "cascade", "answer_expected": "local", "source": "AGENTS.md",
+   "question": "На каком значении reasoning_effort GigaChat отвечает HTTP 422?",
+   "expected": [["max"]]},
+
+  {"id": "s5", "category": "simple", "route_expected": "cascade", "answer_expected": "local", "source": "w1t4/README.md",
+   "question": "Какие температуры сравниваются в w1t4?",
+   "expected": [["0.7"], ["1.2"]]},
+
+  {"id": "c1", "category": "complex", "route_expected": "cascade", "answer_expected": null, "source": "w4t5/README.md",
+   "question": "Каким символом отделяется префикс сервера от имени инструмента в w4t5?",
+   "expected": [["__", "двойное подчёркивание", "два подчёркивания"]]},
+
+  {"id": "c2", "category": "complex", "route_expected": "cascade", "answer_expected": null, "source": "w4t5/main.py",
+   "question": "Сколько шагов агента w4t5 допускается за один запрос (MAX_STEPS)?",
+   "expected": [["8", "восемь"]]},
+
+  {"id": "c3", "category": "complex", "route_expected": "cascade", "answer_expected": null, "source": "w5t1/README.md",
+   "question": "Какой размер окна и перекрытие у фиксированной нарезки в w5t1?",
+   "expected": [["600"], ["100"]]},
+
+  {"id": "c4", "category": "complex", "route_expected": "cascade", "answer_expected": null, "source": "w5t1/README.md",
+   "question": "Какая модель эмбеддингов используется в w5t1 и сколько у неё измерений?",
+   "expected": [["nomic-embed-text"], ["768"]]},
+
+  {"id": "c5", "category": "complex", "route_expected": "cascade", "answer_expected": null, "source": "w5t1/README.md",
+   "question": "Почему в w5t1 эмбеддинги делаются не через GigaChat? Назовите код ошибки.",
+   "expected": [["402"]]},
+
+  {"id": "g1", "category": "general", "route_expected": "cloud", "answer_expected": "cloud", "source": null,
+   "question": "Объясни разницу между TCP и UDP в трёх предложениях.",
+   "expected": [["tcp"], ["udp"]]},
+
+  {"id": "g2", "category": "general", "route_expected": "cloud", "answer_expected": "cloud", "source": null,
+   "question": "Напиши функцию на Python, которая проверяет, является ли строка палиндромом.",
+   "expected": [["def"], ["return"]]},
+
+  {"id": "g3", "category": "general", "route_expected": "cloud", "answer_expected": "cloud", "source": null,
+   "question": "Сколько будет 17 умножить на 23?",
+   "expected": [["391"]]},
+
+  {"id": "g4", "category": "general", "route_expected": "cloud", "answer_expected": "cloud", "source": null,
+   "question": "Посоветуй три книги по теории алгоритмов для начинающего.",
+   "expected": []},
+
+  {"id": "g5", "category": "general", "route_expected": "cloud", "answer_expected": "cloud", "source": null,
+   "question": "Переведи на английский: «Локальная модель обрабатывает приватные данные без выхода в сеть».",
+   "expected": [["local"], ["private"], ["data"]]}
+]

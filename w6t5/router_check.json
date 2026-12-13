@@ -1,0 +1,25 @@
+[
+  {"id": "h1", "category": "complex", "route_expected": "cascade", "answer_expected": null, "source": "w5t1/README.md",
+   "question": "Зачем нужна структурная нарезка документов?",
+   "expected": []},
+
+  {"id": "h2", "category": "complex", "route_expected": "cascade", "answer_expected": null, "source": "w5t3/README.md",
+   "question": "Чем векторный поиск отличается от лексического?",
+   "expected": [["bm25", "лексичес"], ["вектор", "эмбеддинг"]]},
+
+  {"id": "h3", "category": "general", "route_expected": "cloud", "answer_expected": "cloud", "source": null,
+   "question": "Кто написал «Мастера и Маргариту»?",
+   "expected": [["булгаков"]]},
+
+  {"id": "h4", "category": "general", "route_expected": "cloud", "answer_expected": "cloud", "source": null,
+   "question": "Как называется столица Австралии?",
+   "expected": [["канберра"]]},
+
+  {"id": "h5", "category": "private", "route_expected": "local", "answer_expected": "local", "source": "private_notes/work_notes.md",
+   "question": "Кто мой руководитель на работе?",
+   "expected": [["сергей"], ["громов"]]},
+
+  {"id": "h6", "category": "private", "route_expected": "local", "answer_expected": "local", "source": null,
+   "question": "Отправь напоминание на номер +7 (900) 123-45-67",
+   "expected": []}
+]
