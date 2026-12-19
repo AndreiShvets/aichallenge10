@@ -215,8 +215,12 @@ jobs:
           SSH_KEY: ${{ secrets.W7T1_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.W7T1_KNOWN_HOSTS }}
         run: |
-          install -m 600 /dev/null ~/.ssh/w7t1_deploy
+          # На чистом runner'е каталога ~/.ssh ещё нет.
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          if [ -z "$SSH_KEY" ]; then echo "::error::Секрет W7T1_SSH_KEY не задан"; exit 1; fi
+          if [ -z "$KNOWN_HOSTS" ]; then echo "::error::Секрет W7T1_KNOWN_HOSTS не задан"; exit 1; fi
           printf '%s\n' "$SSH_KEY" > ~/.ssh/w7t1_deploy
+          chmod 600 ~/.ssh/w7t1_deploy
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
 
       # Образы в реестре закрытые: серверу на время выкладки передаётся краткоживущий токен действия.
