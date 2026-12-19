@@ -81,7 +81,9 @@ def load_settings() -> Settings:
             raise ServiceError(f"{name} должен быть положительным целым числом, получено «{raw}».")
         return int(raw)
 
-    budget = os.environ.get("BUDGET", "500").strip()
+    # 800 токенов ≈ 2160 символов — около трёх фрагментов целиком вместо двух с половиной при 500
+    # (конфигурация w6t4): таблицы в третьем-четвёртом фрагменте оставались за границей.
+    budget = os.environ.get("BUDGET", "800").strip()
     if budget != "full" and not budget.isdecimal():
         raise ServiceError(f"BUDGET: full или число токенов, получено «{budget}».")
     return Settings(

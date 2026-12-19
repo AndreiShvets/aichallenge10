@@ -19,7 +19,7 @@ grep -c "export const" src/api/generated/sdk.gen.ts   # 3 метода: health, 
 
 ```bash
 cd w7t1/backend && MODEL_PROVIDER=stub python3 app.py &
-cd ../apps/web && npm run contract -- http://127.0.0.1:8080     # 14 PASS, «Контракт соблюдён»
+cd ../apps/web && npm run contract -- http://127.0.0.1:8080     # 15 PASS, «Контракт соблюдён»
 curl -s -X POST http://127.0.0.1:8080/api/ask -H 'Content-Type: application/json' \
      -d '{"question":"а"}' -w '  ← HTTP %{http_code}\n'         # ошибка в форме контракта
 kill %1
@@ -28,20 +28,22 @@ kill %1
 ## 3. Веб локально (2 минуты)
 
 ```bash
-cd w7t1/backend && MODEL_PROVIDER=stub python3 app.py &
+cd w7t1/backend && MODEL_PROVIDER=stub python3 app.py &      # заглушка понадобится и в шаге 4
 cd ../apps/web && npm run dev        # открыть http://127.0.0.1:5173
 ```
 
 В браузере: индикатор «сервис: ок» → вопрос «Какой порт слушает сервер chain в w4t5?» →
 карточка ответа с цитатой, пометкой «цитата дословная», кто ответил и за сколько.
-`kill %1` после показа.
 
 ## 4. Приложение Android (2 минуты)
+
+Бэкенд-заглушка из шага 3 всё ещё работает — тест клиента ходит именно в него.
 
 ```bash
 cd w7t1/apps/mobile
 JAVA_HOME=~/.local/android/jdk sh gradlew testDebugUnitTest assembleDebug
 ls -la app/build/outputs/apk/debug/app-debug.apk
+jobs; kill %1          # остановить заглушку после показа
 ```
 
 Рассказ: тест клиента ходит тем же сгенерированным Kotlin-клиентом в живой бэкенд —
@@ -50,12 +52,16 @@ ls -la app/build/outputs/apk/debug/app-debug.apk
 ## 5. Push → VPS без ручных действий (4–6 минут)
 
 ```bash
-git log --oneline -1
-# открыть https://github.com/AndreiShvets/aichallenge10/actions — конвейер «w7t1 — ассистент по курсу»
+git log --oneline -1                              # короткий хеш коммита
+# открыть https://github.com/AndreiShvets/aichallenge10/actions — зелёный запуск «w7t1 — ассистент по курсу»
 # пять заданий: backend, web, mobile, images, deploy
 ssh -i .ssh/id_ed25519 veai@157.22.189.108 'cd ~/course-assistant && docker compose ps'
+# в колонке IMAGE те же образы, с тегом sha-<хеш коммита>
 curl -s http://157.22.189.108/api/health | python3 -m json.tool | head -12
 ```
+
+Для показа «вживую»: изменить любую строку в `w7t1/README.md`, закоммитить, запушить —
+через ~5 минут в `docker compose ps` появится новый тег.
 
 Рассказ: образ собран с тегом коммита, сервер только скачал его и перезапустил стек;
 ключ GigaChat лежит только на сервере, в GitHub — только ключ выкладки.

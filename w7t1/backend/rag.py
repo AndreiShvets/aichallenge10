@@ -34,7 +34,10 @@ CHARS_PER_TOKEN = 2.7
 
 RULES = (
     "Правила:\n"
-    "- Если в фрагментах есть ответ на вопрос: found=true, в answer — сам ответ, кратко.\n"
+    "- Если в фрагментах есть ответ на вопрос: found=true, в answer — сам ответ: полностью ответь "
+    "на вопрос (если спрашивают «какие» — перечисли все), без лишних слов.\n"
+    "- Заголовок фрагмента вида «wNtM — название» или «## Название» называет тему задания или раздела: "
+    "если спрашивают о теме или содержании — это и есть ответ.\n"
     "- Если ответа в фрагментах нет: found=false, answer пустой, sources пустой. Не выдумывай ответ.\n"
     "- В sources — от 1 до 3 фрагментов, на которых основан ответ. В n запиши номер фрагмента "
     "из квадратных скобок.\n"
@@ -61,6 +64,8 @@ SHORT_INSTRUCTIONS = (
     "Верни только JSON без пояснений, строго такого вида:\n"
     f"{JSON_EXAMPLE}\n"
     "Если ответа в фрагментах нет — found=false, answer и sources пустые, не выдумывай. "
+    "Отвечай полностью: если спрашивают «какие» — перечисли все; заголовок фрагмента называет "
+    "тему задания или раздела. "
     "В sources укажи до 3 фрагментов: n — номер из квадратных скобок, quote — дословная строка из него."
 )
 # Пример ответа: разобранный фрагмент с чужим числом, чтобы копирование примера было видно.
@@ -292,6 +297,9 @@ class RagAnswer:
     generation_seconds: float = 0.0
     load_seconds: float = 0.0  # больше нуля — модель грузилась в этом примере
     unreachable: bool = False  # ни одна попытка не дошла до модели: ошибка связи, а не ответа
+    # Тексты процитированных фрагментов в том виде, в каком их видела модель: факты ответа
+    # подтверждаются не только цитатой, но и фрагментом, на который она ссылается.
+    fragments: list[str] = field(default_factory=list)
 
     @property
     def tokens_per_s(self) -> float:
@@ -396,6 +404,7 @@ def _ask_prompt(backend: Backend, fitted: list[Fitted], prompt: str, max_retries
         first_attempt_seconds=first_seconds, prompt_seconds=totals.prompt_seconds,
         prompt_chars=len(prompt), prompt_tokens_est=estimate_tokens(prompt),
         context_tokens=context_tokens,
+        fragments=[item.text for item in fitted if item.chunk.chunk_id in {quote.chunk_id for quote in quotes}],
         # Ollama режет промпт, только если он не влез в окно, — и тогда до половины окна, отбросив начало
         # (замер в w6t4); лимит ответа на обрезку не влияет. Оценка по символам: точного числа токенов
         # промпта до запроса Ollama не отдаёт.

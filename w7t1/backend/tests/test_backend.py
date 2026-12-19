@@ -154,10 +154,16 @@ class RetrievalTest(unittest.TestCase):
     def test_without_embeddings_only_bm25_remains_and_it_is_visible(self) -> None:
         def broken(text: str) -> list[float]:
             raise LlmError("Ollama не отвечает")
+        # Слова вопроса не встречаются в индексе: контекста нет — ответило правило.
+        # Имя задания этого не меняет, если и в его документах совпадений нет.
+        for question in ("zzz qqq ww", "zzz qqq ww в w4t5"):
+            with patch.object(rag, "complete", scripted(completion())):
+                answer = make_assistant(broken).ask(question)
+            self.assertEqual((answer.retrieval.method, answer.answered_by), ("bm25", "rules"), question)
+        # А когда документ назван и слова в нём есть, контекст найден и без векторного канала.
         with patch.object(rag, "complete", scripted(completion())):
-            answer = make_assistant(broken).ask(QUESTION)
-        # Слова вопроса не встречаются в крохотном индексе: контекста нет — ответило правило.
-        self.assertEqual((answer.retrieval.method, answer.answered_by), ("bm25", "rules"))
+            named = make_assistant(broken).ask(QUESTION)
+        self.assertEqual((named.retrieval.method, named.answered_by), ("bm25", "local"))
 
     def test_unreachable_flag_separates_a_dead_model_from_a_bad_answer(self) -> None:
         with patch.object(rag, "complete", scripted(Completion(text="не JSON"))):
@@ -183,11 +189,73 @@ class RetrievalTest(unittest.TestCase):
         self.assertTrue(answer.sources[0]["verified"])
         self.assertEqual(answer.answer, answer.sources[0]["quote"])
 
+    def test_named_task_limits_retrieval_to_its_docs_and_the_course_overview(self) -> None:
+        chunks = [
+            Chunk("t:1", "w4t5/README.md", "w4t5 — оркестрация", "Порт 8799 у трекера.", [1.0, 0.0]),
+            Chunk("t:2", "w5t1/README.md", "w5t1 — индексация", "Две стратегии нарезки: по 600 символов.", [0.0, 1.0]),
+            Chunk("t:3", "README.md", "Задачи", "| w5t1 | индексация документов |", [0.6, 0.6]),
+            Chunk("t:4", "AGENTS.md", "Структура", "| w1t1 | Авторизация в GigaChat API |", [0.5, 0.5]),
+        ]
+        service = Assistant(settings(), chunks, lambda text: [1.0, 1.0], Backend("stub", "заглушка"), None)
+        # Имя задания в вопросе: только его документы; обзорные файлы — лишь когда своих нет.
+        self.assertEqual([chunk.chunk_id for chunk in service._pool("О чём задание w5t1?")], ["t:2"])
+        self.assertEqual([chunk.chunk_id for chunk in service._pool("Какая тема задания w1t1?")], ["t:4"])
+        self.assertEqual(service._pool("Какая тема задания w6t1?"), [])  # незнакомое задание — пустой пул
+        unknown = service.retrieve("Какая тема задания w6t1?")
+        self.assertEqual((unknown.hits, unknown.context_found), ([], False))
+        # Внутри названной папки порог веса BM25 не действует: любой фрагмент — уже контекст.
+        self.assertTrue(service.retrieve("Какие две стратегии нарезки в w5t1?").context_found)
+        hits = service.retrieve("Какие две стратегии нарезки в w5t1?").hits
+        self.assertTrue(hits and all(hit.source == "w5t1/README.md" for hit in hits))
+        self.assertIs(service._pool("Что такое чанк?"), chunks)
+
 
 class ChecksTest(unittest.TestCase):
     def test_terms_from_the_question_need_no_quote(self) -> None:
         self.assertEqual(assistant_module.unsupported_terms("Порт 8765 у сервера chain в w4t5.", ["--port 8765"], QUESTION), [])
         self.assertEqual(assistant_module.unsupported_terms("Порт 8080.", ["--port 8765"]), ["8080"])
+
+    def test_a_fact_from_the_cited_fragment_counts_even_if_the_quote_misses_it(self) -> None:
+        # Модель ответила верно, но процитировала соседнее предложение того же фрагмента.
+        payload = json.dumps({"found": True, "answer": "Порт 8765.",
+                              "sources": [{"n": 1, "quote": "поиск и сводка из w4t4"}]}, ensure_ascii=False)
+        with patch.object(rag, "complete", scripted(Completion(text=payload))):
+            answer = make_assistant().ask(QUESTION)
+        self.assertEqual((answer.answered_by, answer.local_failures, answer.sources[0]["verified"]),
+                         ("local", [], True))
+
+    def test_an_answer_made_only_of_the_question_words_is_rejected(self) -> None:
+        repeats = assistant_module.repeats_question
+        self.assertTrue(repeats("три слоя памяти", "Какие три слоя памяти выделяются в w3t1?"))
+        self.assertFalse(repeats("краткосрочная, рабочая и долговременная", "Какие три слоя памяти выделяются в w3t1?"))
+        self.assertFalse(repeats("8799", "Какой порт слушает трекер в w4t5?"))
+        self.assertFalse(repeats("fixed, structure", "Какие две стратегии нарезки сравниваются в w5t1?"))
+        payload = json.dumps({"found": True, "answer": "порт chain",
+                              "sources": [{"n": 1, "quote": PORT_LINE}]}, ensure_ascii=False)
+        with patch.object(rag, "complete", scripted(Completion(text=payload), Completion(text=payload))):
+            answer = make_assistant(cloud=None).ask(QUESTION)
+        self.assertIn("ответ повторяет вопрос, не называя того, о чём спрашивают", answer.local_failures)
+
+    def test_a_list_question_needs_a_list_answer(self) -> None:
+        missing = assistant_module.list_missing
+        self.assertTrue(missing("три слоя с отдельными хранилищами", "Какие три слоя памяти выделяются в w3t1?"))
+        self.assertFalse(missing("краткосрочная, рабочая и долговременная", "Какие три слоя памяти выделяются в w3t1?"))
+        self.assertFalse(missing("0, 0.7 и 1.2", "Какие температуры сравниваются в w1t4?"))
+        self.assertFalse(missing("оркестрация MCP", "Какая тема задания w4t5?"))
+        payload = json.dumps({"found": True, "answer": "два сервера с разными инструментами",
+                              "sources": [{"n": 1, "quote": PORT_LINE}]}, ensure_ascii=False)
+        with patch.object(rag, "complete", scripted(Completion(text=payload))):
+            answer = make_assistant(cloud=None).ask("Какие серверы слушают порты в w4t5?")
+        self.assertIn("вопрос требует перечисления, а ответ его не содержит", answer.local_failures)
+
+    def test_prompt_asks_for_complete_answers_and_explains_headings(self) -> None:
+        instructions = rag.INSTRUCTIONS.lower()
+        self.assertIn("перечисли все", instructions)
+        self.assertIn("называет тему задания", instructions)
+
+    def test_default_context_budget_shows_more_than_two_fragments(self) -> None:
+        with patch.dict("os.environ", {}, clear=True):
+            self.assertEqual(load_settings().budget, 800)
 
     def test_health_reports_missing_models(self) -> None:
         class FakeOllama:

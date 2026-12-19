@@ -29,7 +29,8 @@ from ollama_client import OllamaClient, OllamaError
 from config import VERSION, ServiceError, Settings
 from rag import RagAnswer, ask, fit_context
 from retrieval import (
-    QUERY_PREFIX, Bm25Index, Chunk, apply_threshold, load_chunks, reciprocal_rank_fusion, vector_ranking,
+    QUERY_PREFIX, Bm25Index, Chunk, apply_threshold, load_chunks, reciprocal_rank_fusion, tokenize,
+    vector_ranking,
 )
 from verify import Quote, normalize
 
@@ -49,6 +50,10 @@ CLOUD_HEALTH_TTL = 60.0
 # Число — только самостоятельное: цифры внутри имени вроде w4t5 отдельными числами не считаются.
 NUMBER = re.compile(r"(?<![\w-])\d+(?!\w)")
 LATIN_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{2,}")
+# Имя задания в вопросе (w3t1): отбор ограничивается его документами и обзорными файлами курса.
+TASK_NAME = re.compile(r"\b(w\d+t\d+)\b", re.IGNORECASE)
+# Вопрос требует перечисления — ответ без разделителей на него не отвечает.
+ENUM_QUESTION = re.compile(r"\b(какие|перечисл\w*|назови)\b", re.IGNORECASE)
 
 Embedder = Callable[[str], list[float]]
 
@@ -91,19 +96,46 @@ class Answer:
         }
 
 
-def unsupported_terms(answer: str, quotes: list[str], question: str = "") -> list[str]:
-    """Числа и латинские имена из ответа, которых нет ни в вопросе, ни в одной подтверждённой цитате.
+def unsupported_terms(answer: str, support: list[str], question: str = "") -> list[str]:
+    """Числа и латинские имена из ответа, которых нет ни в вопросе, ни в подтверждающем тексте.
 
-    То, что пользователь сам назвал в вопросе (сервер chain, папка w4t5), цитировать не нужно:
-    признак придуманного ответа — новое по отношению и к вопросу, и к цитатам.
+    Поддержка — процитированные строки и тексты самих процитированных фрагментов: модель может
+    назвать верный факт из фрагмента, но процитировать соседнее предложение. То, что пользователь
+    сам назвал в вопросе (сервер chain, папка w4t5), цитировать не нужно: признак придуманного
+    ответа — новое по отношению и к вопросу, и к источнику.
     """
-    haystack = " ".join([normalize(question), *(normalize(quote) for quote in quotes)])
+    haystack = " ".join([normalize(question), *(normalize(text) for text in support)])
     flat = normalize(answer)
     missing = []
     for token in (*NUMBER.findall(flat), *LATIN_NAME.findall(flat)):
         if not re.search(rf"(?<![\w-]){re.escape(token)}(?!\w)", haystack) and token not in missing:
             missing.append(token)
     return missing
+
+
+def repeats_question(answer: str, question: str) -> bool:
+    """Ответ сложен только из слов вопроса: «три слоя памяти» на вопрос «какие три слоя памяти».
+
+    Такая фраза проходит проверку цитат — она действительно есть в источнике, — но ничего
+    не сообщает. Значимые слова — от четырёх букв и числа; короткие («три», «это») не в счёт.
+    Формы слов сравниваются точно, без морфологии: проверка консервативна и ловит только
+    очевидные повторы — лучше пропустить тавтологию, чем забраковать содержательный ответ.
+    """
+    content = [token for token in tokenize(answer) if len(token) >= 4 or token.isdigit()]
+    asked = set(tokenize(question))
+    return bool(content) and all(token in asked for token in content)
+
+
+def list_missing(answer: str, question: str) -> bool:
+    """Вопрос требует перечисления («какие…»), а ответ — одна фраза без разделителей.
+
+    «Три слоя с отдельными хранилищами» на вопрос «какие три слоя памяти»: не тавтология,
+    цитата дословная, а имён слоёв нет. Единственное число («какая тема», «какой порт»)
+    под правило не попадает.
+    """
+    if not ENUM_QUESTION.search(question):
+        return False
+    return not re.search(r"[,;]|\sи\s|\n", answer.lower())
 
 
 def local_failures(answer: RagAnswer, question: str = "") -> list[str]:
@@ -116,9 +148,13 @@ def local_failures(answer: RagAnswer, question: str = "") -> list[str]:
     verified = [quote.quote for quote in answer.quotes if quote.verified]
     if len(verified) < len(answer.quotes):
         failures.append(f"цитата не найдена дословно ({len(answer.quotes) - len(verified)} из {len(answer.quotes)})")
-    missing = unsupported_terms(answer.text, verified, question)
+    missing = unsupported_terms(answer.text, verified + answer.fragments, question)
     if missing:
-        failures.append("ответ не подтверждён цитатами: " + ", ".join(missing[:3]))
+        failures.append("ответ не подтверждён источником: " + ", ".join(missing[:3]))
+    if repeats_question(answer.text, question):
+        failures.append("ответ повторяет вопрос, не называя того, о чём спрашивают")
+    if list_missing(answer.text, question):
+        failures.append("вопрос требует перечисления, а ответ его не содержит")
     return failures
 
 
@@ -174,10 +210,20 @@ class Assistant:
         self._cloud_health: tuple[float, dict[str, Any]] | None = None
 
     def retrieve(self, question: str) -> Retrieval:
-        """Вектор + BM25 со слиянием, как в w5t3. Без модели эмбеддингов остаётся один BM25."""
-        lexical = self.bm25.ranking(question)[:POOL]
+        """Вектор + BM25 со слиянием, как в w5t3. Без модели эмбеддингов остаётся один BM25.
+
+        Если вопрос называет задание, отбор идёт только по его документам и обзорным файлам курса:
+        иначе точное имя тонет в шуме (слово «чём» ловит куски про fetch_url) и в контекст
+        попадают заголовки чужих заданий.
+        """
+        pool = self._pool(question)
+        limited = pool is not self.chunks
+        if not pool:
+            # Названное задание не встречается в индексе вовсе: отвечать не из чего.
+            return Retrieval("bm25", 0.0, [], False)
+        lexical = (self.bm25 if not limited else Bm25Index(pool)).ranking(question)[:POOL]
         try:
-            ranking = vector_ranking(self.chunks, self.embedder(question))
+            ranking = vector_ranking(pool, self.embedder(question))
             vector_hits = apply_threshold(ranking[:POOL], COSINE_THRESHOLD)
             best = ranking[0].score if ranking else 0.0
             channels = [vector_hits, lexical]
@@ -185,8 +231,27 @@ class Assistant:
             vector_hits, best, channels = [], 0.0, [lexical]
         hits = [hit.chunk for hit in reciprocal_rank_fusion(channels, top=FINAL_K)]
         bm25_top = lexical[0].score if lexical else 0.0
-        return Retrieval("vector+bm25" if len(channels) == 2 else "bm25", round(best, 4), hits,
-                         bool(vector_hits) or bm25_top >= BM25_CONTEXT_SCORE)
+        # Порог веса BM25 калиброван на всём индексе; внутри одной папки он ничего не значит.
+        # Раз пользователь сам назвал документ, любой найденный в нём фрагмент — уже контекст.
+        context_found = bool(hits) if limited else bool(vector_hits) or bm25_top >= BM25_CONTEXT_SCORE
+        return Retrieval("vector+bm25" if len(channels) == 2 else "bm25", round(best, 4), hits, context_found)
+
+    def _pool(self, question: str) -> list[Chunk]:
+        """Документы для отбора: все или только названное задание.
+
+        Если у задания есть свои документы, берутся только они: обзорные файлы, где оно лишь
+        упомянуто, длинные (таблица задач — 2,5 тыс. знаков) и вытесняют их из бюджета контекста.
+        Обзоры остаются на случай задания без своего README — его тема известна из таблицы задач.
+        Незнакомое задание даёт пустой пул — тогда модель не привязывает вопрос к первому
+        попавшемуся заголовку (было: «тема w6t1» → «AI Challenge 2026»).
+        """
+        names = {name.lower() for name in TASK_NAME.findall(question)}
+        if not names:
+            return self.chunks
+        own = [chunk for chunk in self.chunks if chunk.source.split("/", 1)[0].lower() in names]
+        overviews = [chunk for chunk in self.chunks
+                     if "/" not in chunk.source and any(name in chunk.text.lower() for name in names)]
+        return own or overviews
 
     def ask(self, question: str) -> Answer:
         """Один вопрос: поиск, локальная модель, проверка, при провале — облако."""
