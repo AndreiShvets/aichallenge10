@@ -18,6 +18,8 @@ data class UiState(
     val healthProblem: String? = null,
     val question: String = "",
     val busy: Boolean = false,
+    // Вопрос, над которым думает модель: ждать приходится долго, и он должен быть виден у индикатора.
+    val askedQuestion: String = "",
     val result: Answer? = null,
     val problem: String? = null,
 )
@@ -56,7 +58,7 @@ class AssistantViewModel(
             return
         }
         // Предыдущий ответ убираем сразу, чтобы не выдавать его за ответ на новый вопрос.
-        _state.update { it.copy(busy = true, result = null, problem = null) }
+        _state.update { it.copy(busy = true, askedQuestion = question, result = null, problem = null) }
         viewModelScope.launch {
             val outcome = repository.ask(question)
             _state.update {

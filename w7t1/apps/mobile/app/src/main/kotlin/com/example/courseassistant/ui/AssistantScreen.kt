@@ -88,12 +88,18 @@ fun AssistantScreen(viewModel: AssistantViewModel) {
             }
 
             if (state.busy) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                    Text("Ищу в документах и думаю — обычно до полутора минут", style = MaterialTheme.typography.bodyMedium)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "«${state.askedQuestion}»",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Text("Ищу в документах и думаю — обычно до полутора минут", style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
             }
 

@@ -208,6 +208,18 @@ body {
   color: var(--warn);
 }
 
+/* Ожидание ответа: вопрос, над которым думает модель, виден всё время */
+.pending__question {
+  margin: 0;
+  font-weight: 600;
+  font-size: 1rem;
+}
+
+.pending__text {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
 /* Карточка ответа */
 .card {
   background: var(--surface);

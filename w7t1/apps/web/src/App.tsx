@@ -16,6 +16,8 @@ export default function App() {
   const [health, setHealth] = useState<Health | null>(null);
   const [answers, setAnswers] = useState<Answer[]>([]);
   const [busy, setBusy] = useState(false);
+  // Вопрос, который сейчас обрабатывается: поле очищается при отправке, а ждать приходится долго.
+  const [asked, setAsked] = useState('');
   const [notice, setNotice] = useState('');
 
   const refreshHealth = useCallback(() => {
@@ -30,6 +32,7 @@ export default function App() {
 
   async function handleAsk(question: string) {
     setBusy(true);
+    setAsked(question);
     setNotice('');
     const result = await askQuestion(question);
     if (result.ok) {
@@ -53,9 +56,10 @@ export default function App() {
       <QuestionForm busy={busy} examples={EXAMPLES} onAsk={(question) => void handleAsk(question)} />
 
       {busy && (
-        <p className="notice" role="status">
-          Локальная модель работает на процессоре сервера — ответ обычно занимает от полуминуты до полутора минут; если подключается облако, дольше.
-        </p>
+        <div className="notice pending" role="status" aria-live="polite">
+          <p className="pending__question">«{asked}»</p>
+          <p className="pending__text">Ищу в документах и думаю — обычно до полутора минут; если подключается облако, дольше.</p>
+        </div>
       )}
       {notice && (
         <p className="notice notice--warn" role="alert">
