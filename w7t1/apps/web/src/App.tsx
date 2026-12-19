@@ -47,7 +47,7 @@ export default function App() {
   return (
     <main className="page">
       <header className="page__header">
-        <h1>Ассистент по курсу</h1>
+        <h1>Ассистент по курсу AI #10</h1>
         <p className="page__lead">Отвечает на вопросы по документации курса — с цитатами из источника.</p>
       </header>
 
