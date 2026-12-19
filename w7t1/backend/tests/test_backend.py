@@ -10,6 +10,7 @@ import contextlib
 import io
 import json
 import sys
+import tempfile
 import threading
 import unittest
 import urllib.error
@@ -24,6 +25,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
 import api  # noqa: E402
+from agent import build_agent  # noqa: E402
 import assistant as assistant_module  # noqa: E402
 import rag  # noqa: E402
 from assistant import Answer, Assistant, Retrieval, build_assistant  # noqa: E402
@@ -315,7 +317,10 @@ class ChecksTest(unittest.TestCase):
 class ApiTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.route = api.Route(make_assistant(), settings().openapi_file, quiet=True)
+        service = make_assistant()
+        # Агент на заглушке модели и с заметками во временном файле: диалоги и заметки проверяются без сети.
+        agent = build_agent(replace(settings(), notes_file=Path(tempfile.mkdtemp()) / "notes.json"), service)
+        cls.route = api.Route(service, agent, agent.notes, settings().openapi_file, quiet=True)
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), api.make_handler(cls.route))
         cls.url = f"http://127.0.0.1:{cls.server.server_address[1]}"
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
@@ -388,6 +393,39 @@ class ApiTest(unittest.TestCase):
                       {"Content-Type": "application/json"})
         self.assertEqual(self.call("GET", "/api/health")[0], 200)
 
+    def test_agent_endpoints_follow_the_contract(self) -> None:
+        json_type = "application/json"
+        device = {"Content-Type": json_type, "X-Client-Id": "test-device-001"}
+        status, tools = self.call("GET", "/api/tools")
+        self.assertEqual((status, len(tools["tools"])), (200, 10))
+        self.assertEqual(self.call("GET", "/api/notes")[0], 400)  # без заголовка устройства
+        self.assertEqual(self.call("GET", "/api/notes", headers=device), (200, {"notes": [], "total": 0}))
+
+        # Заглушка модели: «сохрани» → заявка на заметку, выполнение только после подтверждения.
+        status, asked = self.call("POST", "/api/chat", json.dumps({"message": "Сохрани в заметку про порты"}).encode(), device)
+        self.assertEqual((status, asked["status"], asked["pending"]["tool"], asked["pending"]["id"][:2]),
+                         (200, "confirm", "create_note", "p-"))
+        self.assertEqual(self.call("GET", "/api/notes", headers=device)[1]["total"], 0)
+        decision = {"conversation_id": asked["conversation_id"], "pending_id": asked["pending"]["id"], "accept": True}
+        status, done = self.call("POST", "/api/chat/confirm", json.dumps(decision).encode(), device)
+        self.assertEqual((status, done["status"], done["tool_log"][0]["outcome"]), (200, "answer", "ok"))
+        self.assertEqual(self.call("GET", "/api/notes", headers=device)[1]["total"], 1)
+        self.assertEqual(self.call("POST", "/api/chat/confirm", json.dumps(decision).encode(), device)[0], 404)  # одноразовая
+
+        status, listed = self.call("POST", "/api/chat", json.dumps(
+            {"message": "Сколько у меня заметок?", "conversation_id": asked["conversation_id"]}).encode(), device)
+        self.assertEqual((status, listed["status"], listed["tool_log"][0]["tool"], listed["sources"]),
+                         (200, "answer", "list_notes", []))
+        # Чужое устройство не видит диалог; неизвестный диалог — 404; плохие запросы — 400.
+        stranger = {"Content-Type": json_type, "X-Client-Id": "test-device-002"}
+        replay = json.dumps({"message": "ещё раз", "conversation_id": asked["conversation_id"]}).encode()
+        self.assertEqual(self.call("POST", "/api/chat", replay, stranger)[0], 404)
+        self.assertEqual(self.call("POST", "/api/chat", replay, device)[0], 200)
+        self.assertEqual(self.call("POST", "/api/chat", b"{bad", device)[0], 400)
+        self.assertEqual(self.call("POST", "/api/chat", json.dumps({"message": "а"}).encode(), device)[0], 400)
+        self.assertEqual(self.call("POST", "/api/chat", b"{}", {"Content-Type": json_type})[0], 400)
+        self.assertEqual(self.call("POST", "/api/chat/confirm", b"{}", device)[0], 400)
+
 
 class ContractDriftTest(unittest.TestCase):
     """Без парсера YAML: проверяет, что каждое поле ответа и каждое значение перечисления есть в спецификации."""
@@ -414,6 +452,19 @@ class ContractDriftTest(unittest.TestCase):
         for name in (*health, *health["local"], *health["index"]):
             with self.subTest(field=name):
                 self.assertRegex(self.SPEC, rf"(?m)^\s+{name}:\s*$", f"поля {name} нет в openapi.yaml")
+
+    def test_agent_fields_are_described_in_the_contract(self) -> None:
+        fields = ("conversation_id", "status", "reply", "sources", "tool_log", "pending", "model", "took_ms", "steps",
+                  "tool", "arguments", "outcome", "summary", "id", "title", "text", "tags", "created_at",
+                  "updated_at", "notes", "total", "name", "description", "mutating", "parameters")
+        for name in fields:
+            with self.subTest(field=name):
+                self.assertRegex(self.SPEC, rf"(?m)^\s+{name}:\s*$", f"поля {name} нет в openapi.yaml")
+        self.assertIn("enum: [answer, clarify, confirm]", self.SPEC)
+        self.assertIn("enum: [ok, error, pending, rejected]", self.SPEC)
+        self.assertIn("name: X-Client-Id", self.SPEC)
+        # Границы идентификатора устройства в коде и в контракте совпадают.
+        self.assertIn(f'pattern: "{api.CLIENT_ID.pattern}"', self.SPEC)
 
 
 if __name__ == "__main__":

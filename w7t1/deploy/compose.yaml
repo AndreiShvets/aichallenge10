@@ -48,6 +48,11 @@ services:
       - .env
     environment:
       OLLAMA_URL: http://ollama:11434
+      # Заметки устройств — единственные данные, которые сервис меняет: им нужен постоянный том,
+      # корень образа доступен только для чтения.
+      NOTES_FILE: /data/notes.json
+    volumes:
+      - notes:/data
     depends_on:
       models:
         condition: service_completed_successfully
@@ -70,3 +75,4 @@ services:
 
 volumes:
   ollama:
+  notes:

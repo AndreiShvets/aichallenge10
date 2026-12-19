@@ -8,8 +8,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.courseassistant.ui.AssistantScreen
-import com.example.courseassistant.ui.AssistantViewModel
+import com.example.courseassistant.data.DeviceId
+import com.example.courseassistant.ui.ChatScreen
+import com.example.courseassistant.ui.ChatViewModel
 import com.example.courseassistant.ui.CourseAssistantTheme
 
 class MainActivity : ComponentActivity() {
@@ -19,8 +20,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             CourseAssistantTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    // viewModel() переживает поворот экрана: состояние и идущий запрос не теряются.
-                    AssistantScreen(viewModel = viewModel())
+                    // viewModel() переживает поворот экрана: диалог и идущий запрос не теряются.
+                    ChatScreen(
+                        viewModel = viewModel(key = "chat") { ChatViewModel(clientId = DeviceId.get(applicationContext)) },
+                    )
                 }
             }
         }

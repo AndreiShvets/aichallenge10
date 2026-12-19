@@ -7,21 +7,26 @@
 from __future__ import annotations
 
 import json
+import re
 import signal
 import sys
 import threading
 import time
 import traceback
+import urllib.parse
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs
 
+from agent import Agent, AgentError
 from assistant import Assistant
 from config import Settings
 from gigachat_client import GigaChatError
 from llm import LlmError
+from notes import NoteStore
 from ollama_client import OllamaError
 
 # Те же границы, что в контракте; здесь они проверяются ещё раз, чтобы контракт и код не разошлись.
@@ -29,6 +34,9 @@ MIN_QUESTION = 3
 MAX_QUESTION = 1000
 MAX_BODY_BYTES = 16 * 1024
 UNAVAILABLE_MESSAGE = "Не ответила ни локальная модель, ни облако. Попробуйте позже."
+AGENT_UNAVAILABLE_MESSAGE = "Помощник не ответил: облачная модель не ответила. Попробуйте позже."
+# Идентификатор устройства: клиент генерирует его сам (UUID или случайная строка), сервер не проверяет его подлинность.
+CLIENT_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
 
 class ApiError(Exception):
@@ -42,9 +50,11 @@ class ApiError(Exception):
 
 @dataclass(frozen=True)
 class Route:
-    """Что нужно обработчику запросов: конвейер, файл спецификации, режим журнала."""
+    """Что нужно обработчику запросов: конвейер, агент, заметки, файл спецификации, режим журнала."""
 
     assistant: Assistant
+    agent: Agent
+    notes: NoteStore
     openapi_file: Path
     quiet: bool = False
 
@@ -63,6 +73,12 @@ def make_handler(route: Route) -> type[BaseHTTPRequestHandler]:
             try:
                 if self.path == "/api/health":
                     self._json(200, route.assistant.health())
+                elif self.path == "/api/tools":
+                    self._json(200, {"tools": route.agent.registry.describe()})
+                elif self.path.split("?", 1)[0] == "/api/notes":
+                    tag = self._query().get("tag", [None])[0]
+                    notes = route.notes.list(self._client_id(), tag)
+                    self._json(200, {"notes": notes, "total": len(notes)})
                 elif self.path == "/api/openapi.yaml":
                     self._send(200, route.openapi_file.read_bytes(), "application/yaml; charset=utf-8")
                 else:
@@ -80,17 +96,46 @@ def make_handler(route: Route) -> type[BaseHTTPRequestHandler]:
             started = time.monotonic()
             answered_by = ""
             try:
-                if self.path != "/api/ask":
+                if self.path == "/api/ask":
+                    question = self._question()
+                    answer = route.assistant.ask(question)
+                    answered_by = answer.answered_by
+                    self._json(200, answer.to_dict())
+                elif self.path == "/api/chat":
+                    payload = self._body()
+                    message = payload.get("message")
+                    if not isinstance(message, str):
+                        raise ApiError(400, "В JSON должно быть поле message со строкой")
+                    message = message.strip()
+                    if not MIN_QUESTION <= len(message) <= MAX_QUESTION:
+                        raise ApiError(400, f"Сообщение должно быть от {MIN_QUESTION} до {MAX_QUESTION} символов")
+                    conversation = payload.get("conversation_id")
+                    if conversation is not None and not isinstance(conversation, str):
+                        raise ApiError(400, "conversation_id должен быть строкой")
+                    result = route.agent.chat(self._client_id(), message, conversation)
+                    answered_by = f"agent:{result['status']}"
+                    self._json(200, result)
+                elif self.path == "/api/chat/confirm":
+                    payload = self._body()
+                    conversation = payload.get("conversation_id")
+                    pending = payload.get("pending_id")
+                    accept = payload.get("accept")
+                    if not isinstance(conversation, str) or not isinstance(pending, str) or not isinstance(accept, bool):
+                        raise ApiError(400, "Нужны conversation_id и pending_id (строки) и accept (true или false)")
+                    result = route.agent.confirm(self._client_id(), conversation, pending, accept)
+                    answered_by = f"agent:{result['status']}"
+                    self._json(200, result)
+                else:
                     self._drain()
                     raise ApiError(404, "Нет такого ресурса")
-                question = self._question()
-                answer = route.assistant.ask(question)
-                answered_by = answer.answered_by
-                self._json(200, answer.to_dict())
             except ApiError as exc:
                 self._json(exc.status, {"error": exc.message})
-            except LlmError:
-                self._json(503, {"error": UNAVAILABLE_MESSAGE})
+            except AgentError as exc:
+                self._json(404, {"error": str(exc)})
+            except LlmError as exc:
+                print(f"ошибка модели: {exc}", file=sys.stderr, flush=True)
+                message = AGENT_UNAVAILABLE_MESSAGE if self.path.startswith("/api/chat") else UNAVAILABLE_MESSAGE
+                self._json(503, {"error": message})
             except (OllamaError, GigaChatError) as exc:
                 print(f"ошибка модели: {exc}", file=sys.stderr, flush=True)
                 self._json(503, {"error": UNAVAILABLE_MESSAGE})
@@ -100,10 +145,22 @@ def make_handler(route: Route) -> type[BaseHTTPRequestHandler]:
 
         def _question(self) -> str:
             """Вопрос из JSON-тела, уже проверенный по границам контракта."""
+            payload = self._body()
+            if not isinstance(payload.get("question"), str):
+                raise ApiError(400, "В JSON должно быть поле question со строкой")
+            question = payload["question"].strip()
+            if len(question) < MIN_QUESTION:
+                raise ApiError(400, f"Вопрос короче {MIN_QUESTION} символов")
+            if len(question) > MAX_QUESTION:
+                raise ApiError(400, f"Вопрос длиннее {MAX_QUESTION} символов")
+            return question
+
+        def _body(self) -> dict[str, Any]:
+            """JSON-объект из тела, не больше лимита; всё остальное — 400."""
             raw = self.headers.get("Content-Length")
             if raw is None or not raw.isascii() or not raw.isdecimal():
                 self.close_connection = True
-                raise ApiError(400, "Нужен Content-Length и JSON-тело с полем question")
+                raise ApiError(400, "Нужен Content-Length и JSON-тело")
             size = int(raw)
             if size > MAX_BODY_BYTES:
                 self.close_connection = True
@@ -113,14 +170,19 @@ def make_handler(route: Route) -> type[BaseHTTPRequestHandler]:
                 payload = json.loads(body.decode("utf-8"))
             except (ValueError, UnicodeDecodeError) as exc:
                 raise ApiError(400, "Тело запроса не является JSON") from exc
-            if not isinstance(payload, dict) or not isinstance(payload.get("question"), str):
-                raise ApiError(400, "В JSON должно быть поле question со строкой")
-            question = payload["question"].strip()
-            if len(question) < MIN_QUESTION:
-                raise ApiError(400, f"Вопрос короче {MIN_QUESTION} символов")
-            if len(question) > MAX_QUESTION:
-                raise ApiError(400, f"Вопрос длиннее {MAX_QUESTION} символов")
-            return question
+            if not isinstance(payload, dict):
+                raise ApiError(400, "Тело запроса должно быть JSON-объектом")
+            return payload
+
+        def _client_id(self) -> str:
+            """Идентификатор устройства из заголовка X-Client-Id: без него заметки и диалоги недоступны."""
+            value = self.headers.get("X-Client-Id", "").strip()
+            if not CLIENT_ID.match(value):
+                raise ApiError(400, "Нужен заголовок X-Client-Id: 8–64 символа (буквы, цифры, -, _) — идентификатор устройства")
+            return value
+
+        def _query(self) -> dict[str, list[str]]:
+            return parse_qs(urllib.parse.urlsplit(self.path).query)
 
         def _drain(self) -> None:
             """Дочитать тело, чтобы соединение можно было использовать дальше."""
@@ -161,12 +223,13 @@ def make_handler(route: Route) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
-def serve(settings: Settings, assistant: Assistant, quiet: bool = False) -> int:
+def serve(settings: Settings, assistant: Assistant, agent: Agent, quiet: bool = False) -> int:
     """Поднимает сервер и обслуживает запросы до SIGTERM или SIGINT."""
-    server = ThreadingHTTPServer((settings.host, settings.port), make_handler(Route(assistant, settings.openapi_file, quiet)))
+    server = ThreadingHTTPServer((settings.host, settings.port),
+                                 make_handler(Route(assistant, agent, agent.notes, settings.openapi_file, quiet)))
     server.daemon_threads = True
     print(f"Ассистент по курсу слушает {settings.host}:{settings.port}. Фрагментов в индексе: "
-          f"{len(assistant.chunks)}.", flush=True)
+          f"{len(assistant.chunks)}, инструментов агента: {len(agent.registry.describe())}.", flush=True)
 
     def terminate(signum: int, frame: Any) -> None:  # noqa: ARG001 — сигнатура обработчика сигнала
         # shutdown() блокирует до выхода цикла, поэтому её нельзя вызывать в самом обработчике сигнала.

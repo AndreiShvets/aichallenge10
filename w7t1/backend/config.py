@@ -14,7 +14,7 @@ from pathlib import Path
 BACKEND_DIR = Path(__file__).resolve().parent
 SERVICE_DIR = BACKEND_DIR.parent
 REPO_ROOT = SERVICE_DIR.parent
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 LOCAL_MODEL = "qwen2.5:7b"
 CLOUD_MODEL = "GigaChat"
 EMBED_MODEL = "nomic-embed-text"
@@ -64,6 +64,10 @@ class Settings:
     max_tokens: int
     retries: int
     stub: bool  # модели заменены заглушками: тесты и CI без Ollama и GigaChat
+    # Заметки и агент: значения по умолчанию — тесты и локальный запуск не обязаны их задавать.
+    notes_file: Path = SERVICE_DIR / "data" / "notes.json"
+    agent_steps: int = 6
+    agent_model: str = ""  # пусто — агент на той же облачной модели, что и /api/ask
 
 
 def load_settings() -> Settings:
@@ -102,4 +106,7 @@ def load_settings() -> Settings:
         max_tokens=integer("MAX_TOKENS", 700),
         retries=integer("RETRIES", 2),
         stub=os.environ.get("MODEL_PROVIDER", "real").strip().lower() == "stub",
+        notes_file=Path(os.environ.get("NOTES_FILE") or SERVICE_DIR / "data" / "notes.json"),
+        agent_steps=integer("AGENT_STEPS", 6),
+        agent_model=os.environ.get("AGENT_MODEL", "").strip(),
     )

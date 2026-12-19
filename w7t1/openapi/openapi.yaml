@@ -2,11 +2,13 @@ openapi: 3.1.0
 
 info:
   title: Ассистент по курсу
-  version: 0.1.0
+  version: 0.2.0
   description: >
     Отвечает на вопросы по документации курса: ищет нужные фрагменты в индексе,
     сначала отвечает локальной моделью, проверяет ответ и при провале проверки
     переспрашивает облако. Ответ всегда сопровождается цитатами из источника.
+    Поверх этого — помощник с инструментами (/api/chat): модель сама выбирает поиск
+    по курсу и операции с заметками устройства, изменения выполняются после подтверждения.
     Эта спецификация — единственный источник истины: клиенты веба и мобильного
     приложения генерируются из неё.
 
@@ -16,6 +18,8 @@ info:
 tags:
   - name: assistant
     description: Вопросы по документации курса
+  - name: agent
+    description: Помощник с инструментами — диалог, заметки устройства, подтверждение изменений
 
 paths:
   /api/health:
@@ -81,8 +85,317 @@ paths:
               schema:
                 type: string
 
+  /api/chat:
+    post:
+      tags: [agent]
+      operationId: chat
+      summary: Реплика в диалоге с помощником
+      description: >
+        Помощник сам выбирает инструменты сервиса (поиск по документации курса, заметки устройства)
+        и отвечает одним из трёх статусов: answer — готовый ответ; clarify — помощник спрашивает,
+        потому что данных не хватает; confirm — заявка на изменение, которое выполнится только
+        после подтверждения через /api/chat/confirm. Инструменты меняются по мере вызовов;
+        весь журнал вызовов возвращается в ответе. Выбор инструментов делает облачная модель — секунды.
+      parameters:
+        - $ref: "#/components/parameters/ClientId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatRequest"
+      responses:
+        "200":
+          description: Очередной шаг диалога (ответ, уточнение или заявка)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatResponse"
+        "400":
+          description: Нет заголовка устройства, пустое сообщение или не JSON
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Диалог не найден или устарел (живёт 30 минут после последней реплики)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: Облачная модель не ответила
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/chat/confirm:
+    post:
+      tags: [agent]
+      operationId: confirmChat
+      summary: Ответить на заявку на изменение
+      description: >
+        «Да» выполняет заявленный инструмент (создать, изменить или удалить заметку) и возвращает
+        продолжение диалога; «нет» сообщает помощнику об отказе — данные не меняются. Заявка
+        одноразовая: повторный ответ на неё даёт 404.
+      parameters:
+        - $ref: "#/components/parameters/ClientId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfirmRequest"
+      responses:
+        "200":
+          description: Продолжение диалога после решения пользователя
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatResponse"
+        "400":
+          description: Неполный запрос
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Диалог или заявка не найдены (в том числе уже обработанные)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: Облачная модель не ответила
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/notes:
+    get:
+      tags: [agent]
+      operationId: listNotes
+      summary: Заметки устройства
+      description: То, что помощник создавал и менял через подтверждения; для панели заметок в интерфейсе.
+      parameters:
+        - $ref: "#/components/parameters/ClientId"
+        - name: tag
+          in: query
+          required: false
+          description: Показать только заметки с этим тегом
+          schema:
+            type: string
+            maxLength: 40
+      responses:
+        "200":
+          description: Заметки устройства, последние сверху
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotesResponse"
+        "400":
+          description: Нет заголовка устройства
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/tools:
+    get:
+      tags: [agent]
+      operationId: listTools
+      summary: Инструменты помощника
+      description: Те же описания и схемы, которые модель получает для выбора; изменяющие помечены флагом.
+      responses:
+        "200":
+          description: Список инструментов
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ToolsResponse"
+
 components:
+  parameters:
+    ClientId:
+      name: X-Client-Id
+      in: header
+      required: true
+      description: >
+        Идентификатор устройства, к которому привязаны заметки и диалоги. Сервиса аккаунтов нет:
+        клиент генерирует его сам (случайная строка) и хранит у себя. Сервер не проверяет подлинность.
+      schema:
+        type: string
+        pattern: "^[A-Za-z0-9_-]{8,64}$"
+
   schemas:
+    ChatRequest:
+      type: object
+      additionalProperties: false
+      required: [message]
+      properties:
+        message:
+          type: string
+          minLength: 3
+          maxLength: 1000
+          description: Реплика пользователя — вопрос, просьба или ответ на уточнение помощника
+          examples:
+            - Найди, какой порт у трекера в w4t5, и сохрани это в заметку
+        conversation_id:
+          type: string
+          description: Идентификатор диалога из предыдущего ответа; без него начинается новый диалог
+
+    ChatResponse:
+      type: object
+      additionalProperties: false
+      required: [conversation_id, status, reply, sources, tool_log, model, took_ms, steps]
+      properties:
+        conversation_id:
+          type: string
+          description: Идентификатор диалога — его нужно передавать в следующих репликах
+        status:
+          type: string
+          enum: [answer, clarify, confirm]
+          description: >
+            answer — готовый ответ; clarify — помощник спрашивает недостающее, диалог продолжается
+            со следующей реплики пользователя; confirm — ждёт решения по заявке через /api/chat/confirm
+        reply:
+          type: string
+          description: Текст помощника для пользователя (ответ, вопрос или пояснение к заявке)
+        sources:
+          type: array
+          description: Фрагменты документации, на которые опирается ответ; цитаты дословные по построению
+          items:
+            $ref: "#/components/schemas/Source"
+        tool_log:
+          type: array
+          description: Все вызовы инструментов за эту реплику, по порядку
+          items:
+            $ref: "#/components/schemas/ToolCall"
+        pending:
+          $ref: "#/components/schemas/PendingAction"
+        model:
+          type: string
+          description: Модель, которая выбирала инструменты
+        took_ms:
+          type: integer
+          description: Время обработки реплики, миллисекунды
+        steps:
+          type: integer
+          description: Сколько раз обращались к модели (не больше шести)
+
+    ToolCall:
+      type: object
+      additionalProperties: false
+      required: [tool, arguments, outcome, summary]
+      properties:
+        tool:
+          type: string
+          description: Имя инструмента
+        arguments:
+          type: string
+          description: Аргументы, которые выбрала модель, — JSON-строка (состав полей зависит от инструмента)
+        outcome:
+          type: string
+          enum: [ok, error, pending, rejected]
+          description: ok — выполнен; error — инструмент отказал; pending — ждёт подтверждения; rejected — пользователь отказался
+        summary:
+          type: string
+          description: Одна строка результата для журнала в интерфейсе
+
+    PendingAction:
+      type: object
+      additionalProperties: false
+      required: [id, tool, title, arguments]
+      properties:
+        id:
+          type: string
+          description: Идентификатор заявки для /api/chat/confirm
+        tool:
+          type: string
+          description: Изменяющий инструмент (create_note, update_note, delete_note)
+        title:
+          type: string
+          description: Что именно просят разрешить, словами для пользователя
+        arguments:
+          type: string
+          description: Аргументы, с которыми инструмент будет выполнен после подтверждения, — JSON-строка
+
+    ConfirmRequest:
+      type: object
+      additionalProperties: false
+      required: [conversation_id, pending_id, accept]
+      properties:
+        conversation_id:
+          type: string
+        pending_id:
+          type: string
+        accept:
+          type: boolean
+          description: true — выполнить заявку; false — отменить
+
+    Note:
+      type: object
+      additionalProperties: false
+      required: [id, title, text, tags, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+          maxLength: 120
+        text:
+          type: string
+          maxLength: 2000
+        tags:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+        created_at:
+          type: string
+        updated_at:
+          type: string
+
+    NotesResponse:
+      type: object
+      additionalProperties: false
+      required: [notes, total]
+      properties:
+        notes:
+          type: array
+          items:
+            $ref: "#/components/schemas/Note"
+        total:
+          type: integer
+
+    Tool:
+      type: object
+      additionalProperties: false
+      required: [name, description, mutating, parameters]
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        mutating:
+          type: boolean
+          description: Меняет данные — выполняется только после подтверждения пользователя
+        parameters:
+          type: string
+          description: JSON-схема аргументов строкой — та же, что получает модель
+
+    ToolsResponse:
+      type: object
+      additionalProperties: false
+      required: [tools]
+      properties:
+        tools:
+          type: array
+          items:
+            $ref: "#/components/schemas/Tool"
+
     AskRequest:
       type: object
       additionalProperties: false

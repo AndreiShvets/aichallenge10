@@ -10,6 +10,8 @@ ENV PYTHONUNBUFFERED=1 \
     OLLAMA_URL=http://ollama:11434 \
     HOST=0.0.0.0 \
     PORT=8080
+# Заметки устройств — в постоянном томе: корень образа доступен только для чтения.
+ENV NOTES_FILE=/data/notes.json
 
 WORKDIR /app
 COPY w7t1/backend/*.py ./

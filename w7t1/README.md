@@ -11,15 +11,17 @@
 браузер  ─┐
           ├── HTTP :80 ──► Caddy (образ web)  ── /api/* ──► backend (Python, стандартная библиотека)
 телефон  ─┘                 └ страницы React                       │            ├─► Ollama: qwen2.5:7b, nomic-embed-text
-                                                                    │            └─► GigaChat — резерв, если локальная модель не справилась
+                                                                    │            └─► GigaChat — агент с инструментами (/api/chat) и резерв для /api/ask
                                                                     └─► индекс курса w7t1/index (вшит в образ)
 ```
 
 - **Веб и API на одном адресе** — `http://157.22.189.108`. Caddy раздаёт статикy и проксирует
   `/api` бэкенду, поэтому браузеру не нужен CORS и второй адрес.
-- **Вопрос проходит все три слоя** одинаково: клиент (сгенерированный из контракта) → `POST /api/ask`
-  → поиск по индексу (вектор + BM25) → локальная модель → проверка цитат и фактов → при отказе
-  облако → ответ с источниками. Это пайплайн w6t5 без приватной части.
+- **Чат проходит все три слоя** одинаково: клиент (сгенерированный из контракта) → `POST /api/chat`
+  → агент: GigaChat выбирает инструменты (поиск по индексу, задания, заметки устройства), бэкенд выполняет
+  → журнал вызовов и ответ с источниками; изменения данных — только через заявку и подтверждение
+  (`POST /api/chat/confirm`). Это задание w7t2, описание в [w7t2/README.md](../w7t2/README.md).
+- `POST /api/ask` — прежний пайплайн w6t5 без приватной части: поиск → локальная модель → проверка цитат → облако.
 - **Ключ GigaChat лежит только на сервере** (`.env` рядом с compose) — ни в репозитории, ни в GitHub,
   ни в приложениях. Клиенты говорят только с нашим API.
 
@@ -30,8 +32,8 @@
 
 | Слой | Генератор | Что получает |
 |---|---|---|
-| веб (TypeScript) | `@hey-api/openapi-ts` | `ask()`, `getHealth()`, типы `Answer`, `Health`, `Source` |
-| Android (Kotlin) | OpenAPI Generator, `kotlin` / `jvm-okhttp4` | `AssistantApi` с синхронными `ask`/`getHealth` и `@Serializable`-моделями |
+| веб (TypeScript) | `@hey-api/openapi-ts` | `ask()`, `chat()`, `confirm()`, `listNotes()`, типы `Answer`, `ChatResponse`, `PendingAction`, `Note`, `Health` |
+| Android (Kotlin) | OpenAPI Generator, `kotlin` / `jvm-okhttp4` | `AssistantApi` и `AgentApi` с синхронными `ask`/`chatWithHttpInfo`/`confirm`/`listNotes` и `@Serializable`-моделями |
 | бэкенд | — | отдаёт контракт по `GET /api/openapi.yaml`; тесты сверяют поля с YAML |
 
 Контракт проверяется делом в двух местах:
@@ -51,22 +53,23 @@ w7t1/
 ├── backend/                      Python 3.12, без зависимостей
 │   ├── api.py                    HTTP-API, JSON-ошибки 400/404/500/503, журнал без текста вопросов
 │   ├── assistant.py              retrieve → локальная модель → проверки → облако; health
+│   ├── agent.py, tools.py, notes.py   агент с инструментами (w7t2): цикл модели, реестр инструментов, заметки устройств
 │   ├── rag.py, verify.py, retrieval.py, llm.py, ollama_client.py, gigachat_client.py   пайплайн из w6t5
 │   ├── config.py                 настройки из окружения и .env
 │   ├── app.py                    точка входа
 │   ├── Dockerfile                образ с индексом курса, работа от непривилегированного пользователя
-│   └── tests/test_backend.py     33 теста на заглушках
+│   └── tests/                    74 теста на заглушках и сценарной модели
 ├── index/index_structure.json  индекс курса: 41 документ, 467 фрагментов (недели 1–7)
 ├── tools/build_index.py         пересборка индекса индексатором w5t1
 ├── apps/web/                     React 19 + TypeScript + Vite
 │   ├── openapi-ts.config.ts      генерация клиента
 │   ├── contract/contract.mjs     проверка контракта живого бэкенда
 │   ├── src/api/                  runtime-конфигурация клиента, тонкая обёртка
-│   ├── src/components/           HealthBadge, QuestionForm, AnswerCard
+│   ├── src/components/           HealthBadge, ChatThread (журнал вызовов, карточка подтверждения, источники), ChatInput, NotesPanel
 │   └── Dockerfile                Caddy + собранная статика
 ├── apps/mobile/                  Kotlin 2.0, Jetpack Compose, Material 3
-│   └── app/                      MainActivity, AssistantViewModel, AssistantRepository,
-│                                 AssistantScreen; клиент генерируется в build/generated
+│   └── app/                      MainActivity, ChatViewModel, AssistantRepository, DeviceId,
+│                                 ChatScreen (пузыри, журнал вызовов, ConfirmCard, NotesSheet); клиент генерируется в build/generated
 └── deploy/
     ├── compose.yaml              ollama, models (разовая загрузка), backend, web
     ├── Caddyfile                 :80 → статика и /api
@@ -233,3 +236,6 @@ sh bootstrap.sh
 - **Вопросы «сколько» — слабое место 7B-модели**: если в контексте несколько чисел, она может взять
   соседнее («сколько тестов в w6t5?» → «20», по числу запросов, вместо 43). Проверки этого не ловят:
   число есть в источнике.
+- **Агент (w7t2) зависит от дисциплины GigaChat**: модель пишет вызовы инструментов текстом, блуждает по чтению
+  перед записью и поясняет упоминаемые термины из собственных знаний. Часть закрыта кодом (разбор текстовых вызовов,
+  «шаг записи», стоп повтора), что осталось — в [w7t2/README.md](../w7t2/README.md).

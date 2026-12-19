@@ -1,6 +1,8 @@
 package com.example.courseassistant.data
 
+import com.example.courseassistant.api.models.ChatResponse
 import com.example.courseassistant.api.models.Health
+import com.example.courseassistant.api.models.ToolCall
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -48,5 +50,32 @@ class AssistantRepositoryTest {
         val unreachable = AssistantRepository("http://127.0.0.1:9").health().exceptionOrNull()
 
         assertTrue("ожидалась Problem.Unreachable, получено $unreachable", unreachable is Problem.Unreachable)
+    }
+
+    private val device = "test-device-001"
+
+    @Test
+    fun `диалог с помощником идёт по контракту`() = runBlocking {
+        val response = repository.sendMessage(device, "Сколько у меня заметок?", null).getOrThrow()
+
+        assertTrue(response.conversationId.isNotBlank())
+        assertEquals(ChatResponse.Status.answer, response.status)
+        assertEquals("list_notes", response.toolLog.first().tool)
+        assertEquals(ToolCall.Outcome.ok, response.toolLog.first().outcome)
+    }
+
+    @Test
+    fun `заметки устройства читаются по контракту`() = runBlocking {
+        val notes = repository.notes(device).getOrThrow()
+
+        assertTrue(notes.total >= 0)
+    }
+
+    @Test
+    fun `чужой диалог даёт понятный отказ`() = runBlocking {
+        val problem = repository.sendMessage(device, "привет", "нет-такого").exceptionOrNull()
+
+        assertTrue("ожидалась Problem.Rejected, получено $problem", problem is Problem.Rejected)
+        assertEquals(404, (problem as Problem.Rejected).status)
     }
 }

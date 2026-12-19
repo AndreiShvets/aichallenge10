@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import sys
 
+from agent import build_agent
 from api import serve
 from assistant import build_assistant
 from config import ServiceError, load_settings
@@ -20,10 +21,11 @@ def main() -> int:
     try:
         settings = load_settings()
         assistant = build_assistant(settings)
+        agent = build_agent(settings, assistant)
     except (ServiceError, RetrievalError) as exc:
         print(f"Ошибка запуска: {exc}", file=sys.stderr)
         return 1
-    return serve(settings, assistant)
+    return serve(settings, assistant, agent)
 
 
 if __name__ == "__main__":

@@ -30,11 +30,11 @@ function check(name, ok, detail = '') {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`);
 }
 
-async function call(method, path, body) {
+async function call(method, path, body, extraHeaders = {}) {
   try {
     const response = await fetch(base + path, {
       method,
-      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...extraHeaders },
       body,
     });
     const text = await response.text();
@@ -106,6 +106,40 @@ try {
 }
 check('GET /api/openapi.yaml отдаёт ту же спецификацию',
       servedStatus === 200 && servedText === readFileSync(SPEC_PATH, 'utf8').replace(/\r\n/g, '\n'));
+
+// --- помощник с инструментами ---
+const tools = await call('GET', '/api/tools');
+check('GET /api/tools → 200', tools.status === 200, `статус ${tools.status}`);
+expectSchema('GET /api/tools', tools, 'ToolsResponse');
+if (Array.isArray(tools.data?.tools)) {
+  check('инструменты описаны по контракту',
+        tools.data.tools.every((tool) => typeof tool.name === 'string' && typeof tool.mutating === 'boolean'
+          && typeof tool.parameters === 'string' && JSON.parse(tool.parameters).type === 'object'),
+        `инструментов: ${tools.data.tools.length}`);
+}
+
+const anonymous = await call('GET', '/api/notes');
+check('GET /api/notes без устройства → 400', anonymous.status === 400, `статус ${anonymous.status}`);
+const DEVICE = { 'X-Client-Id': 'contract-check-device' };
+const notes = await call('GET', '/api/notes', undefined, DEVICE);
+check('GET /api/notes с устройством → 200', notes.status === 200, `статус ${notes.status}`);
+expectSchema('GET /api/notes', notes, 'NotesResponse');
+
+const chat = await call('POST', '/api/chat', JSON.stringify({ message: 'Сколько у меня заметок?' }), DEVICE);
+check('POST /api/chat → 200', chat.status === 200, `статус ${chat.status}`);
+expectSchema('POST /api/chat', chat, 'ChatResponse');
+if (chat.data) {
+  check('статус диалога — одно из значений контракта', ['answer', 'clarify', 'confirm'].includes(chat.data.status),
+        `status=${chat.data.status}`);
+  check('журнал вызовов заполнен по контракту',
+        chat.data.tool_log.every((item) => typeof item.tool === 'string' && ['ok', 'error', 'pending', 'rejected'].includes(item.outcome)),
+        `вызовов: ${chat.data.tool_log.length}`);
+}
+const noDevice = await call('POST', '/api/chat', JSON.stringify({ message: 'привет' }));
+check('POST /api/chat без устройства → 400', noDevice.status === 400, `статус ${noDevice.status}`);
+const lost = await call('POST', '/api/chat', JSON.stringify({ message: 'привет', conversation_id: 'нет-такого' }), DEVICE);
+check('неизвестный диалог → 404', lost.status === 404, `статус ${lost.status}`);
+expectSchema('ответ на неизвестный диалог', lost, 'Error');
 
 console.log(failures.length ? `\nКонтракт нарушен: ${failures.length} проверок не прошло.` : '\nКонтракт соблюдён.');
 process.exit(failures.length ? 1 : 0);
