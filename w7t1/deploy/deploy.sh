@@ -39,4 +39,4 @@ echo "==> Состояние"
 cat /tmp/w7t1-health.json
 echo
 docker compose ps
-docker image prune --force --quiet > /dev/null
+docker image prune --force > /dev/null
