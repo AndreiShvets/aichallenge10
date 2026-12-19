@@ -1,6 +1,6 @@
 """Поиск: вектор, BM25, слияние RRF, порог релевантности и фильтр.
 
-Индекс строит w5t1, здесь он только читается. Все три способа поиска работают
+Индекс собирает tools/build_index.py индексатором w5t1, здесь он только читается. Все три способа поиска работают
 по одним и тем же чанкам, поэтому их выдачи сравнимы.
 """
 
@@ -15,10 +15,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 PROJECT_DIR = Path(__file__).resolve().parent
-REPO_ROOT = PROJECT_DIR.parent
-# Локально индекс берётся из репозитория (его строит w5t1), в образе лежит рядом с кодом:
+# Локально индекс лежит в w7t1/index (его собирает tools/build_index.py), в образе — рядом с кодом:
 # там структуры репозитория нет, поэтому путь задаётся окружением.
-INDEX_DIR = Path(os.environ.get("INDEX_DIR") or REPO_ROOT / "w5t1" / "index")
+INDEX_DIR = Path(os.environ.get("INDEX_DIR") or PROJECT_DIR.parent / "index")
 
 # Тот же префикс, что при построении индекса в w5t1: без него модель ищет хуже.
 QUERY_PREFIX = "search_query: "
@@ -55,7 +54,7 @@ class RetrievalError(RuntimeError):
 def load_chunks(strategy: str, index_dir: Path = INDEX_DIR) -> list[Chunk]:
     path = index_dir / f"index_{strategy}.json"
     if not path.is_file():
-        raise RetrievalError(f"Нет индекса {path}. Постройте его в w5t1.")
+        raise RetrievalError(f"Нет индекса {path}. Соберите его: python3 w7t1/tools/build_index.py")
     raw = json.loads(path.read_text(encoding="utf-8"))["chunks"]
     return [
         Chunk(item["chunk_id"], item["source"], item["section"], item["text"], item["vector"])

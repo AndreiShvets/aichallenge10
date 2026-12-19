@@ -179,7 +179,7 @@ class RetrievalTest(unittest.TestCase):
         # Так сервис работает в CI: настоящие индекс и конвейер, модели — заглушки.
         with patch.dict("os.environ", {"MODEL_PROVIDER": "stub"}):
             built = build_assistant(load_settings())
-        self.assertEqual(len(built.chunks), 323)
+        self.assertEqual(len(built.chunks), 467)
         self.assertEqual(built.ask("zzz qqq ww").answered_by, "rules")  # нет ни векторного, ни лексического попадания
         answer = built.ask(QUESTION)
         # Заглушка эмбеддера отвечает, поэтому идут оба канала; сходство с индексом при этом около нуля.

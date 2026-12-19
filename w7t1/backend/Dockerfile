@@ -1,4 +1,4 @@
-# Контекст сборки — корень репозитория: индекс курса лежит в w5t1/index и не дублируется.
+# Контекст сборки — корень репозитория: образ берёт индекс курса из w7t1/index.
 #   docker build -f w7t1/backend/Dockerfile -t course-assistant-backend .
 FROM python:3.12-slim
 
@@ -15,7 +15,7 @@ WORKDIR /app
 COPY w7t1/backend/*.py ./
 COPY w7t1/backend/certs certs
 COPY w7t1/openapi/openapi.yaml contract/openapi.yaml
-COPY w5t1/index/index_structure.json data/index_structure.json
+COPY w7t1/index/index_structure.json data/index_structure.json
 
 RUN useradd --system --uid 10001 --no-create-home app \
     && mkdir -p /tmp/w7t1 && chown app:app /tmp/w7t1

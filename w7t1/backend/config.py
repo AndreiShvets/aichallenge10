@@ -95,7 +95,7 @@ def load_settings() -> Settings:
         embed_model=os.environ.get("EMBED_MODEL", EMBED_MODEL),
         gigachat_credentials=os.environ.get("GIGACHAT_CREDENTIALS", "").strip(),
         gigachat_scope=os.environ.get("GIGACHAT_SCOPE", "").strip() or "GIGACHAT_API_PERS",
-        index_dir=Path(os.environ.get("INDEX_DIR") or REPO_ROOT / "w5t1" / "index"),
+        index_dir=Path(os.environ.get("INDEX_DIR") or SERVICE_DIR / "index"),
         openapi_file=Path(os.environ.get("OPENAPI_FILE") or SERVICE_DIR / "openapi" / "openapi.yaml"),
         num_ctx=integer("NUM_CTX", 4096),
         budget=None if budget == "full" else int(budget),
