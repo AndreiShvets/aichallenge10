@@ -93,7 +93,7 @@ fun AssistantScreen(viewModel: AssistantViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                    Text("Ищу в документах и думаю — локальной модели нужно до минуты", style = MaterialTheme.typography.bodyMedium)
+                    Text("Ищу в документах и думаю — обычно до полутора минут", style = MaterialTheme.typography.bodyMedium)
                 }
             }
 
