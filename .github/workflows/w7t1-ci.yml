@@ -93,12 +93,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
+      # Android SDK на образе ubuntu-latest уже предустановлен (ANDROID_HOME); принятые лицензии
+      # позволяют Gradle самому догрузить нехватающую платформу и build-tools.
+      - name: Проверить Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list_installed | tail -n +3 | head -20
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
 
       - uses: gradle/actions/setup-gradle@v4
 
@@ -162,9 +168,13 @@ jobs:
 
       - name: Имена образов
         id: meta
+        # Реестр требует строчных букв, а имя владельца в GitHub может содержать заглавные.
         run: |
-          echo "backend_image=ghcr.io/${{ github.repository_owner }}/aichallenge10-w7t1-backend:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
-          echo "web_image=ghcr.io/${{ github.repository_owner }}/aichallenge10-w7t1-web:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          owner=$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
+          echo "backend_image=ghcr.io/$owner/aichallenge10-w7t1-backend:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "backend_latest=ghcr.io/$owner/aichallenge10-w7t1-backend:latest" >> "$GITHUB_OUTPUT"
+          echo "web_image=ghcr.io/$owner/aichallenge10-w7t1-web:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "web_latest=ghcr.io/$owner/aichallenge10-w7t1-web:latest" >> "$GITHUB_OUTPUT"
 
       - uses: docker/build-push-action@v6
         with:
@@ -173,7 +183,7 @@ jobs:
           push: true
           tags: |
             ${{ steps.meta.outputs.backend_image }}
-            ghcr.io/${{ github.repository_owner }}/aichallenge10-w7t1-backend:latest
+            ${{ steps.meta.outputs.backend_latest }}
           cache-from: type=gha,scope=backend
           cache-to: type=gha,mode=max,scope=backend
 
@@ -184,7 +194,7 @@ jobs:
           push: true
           tags: |
             ${{ steps.meta.outputs.web_image }}
-            ghcr.io/${{ github.repository_owner }}/aichallenge10-w7t1-web:latest
+            ${{ steps.meta.outputs.web_latest }}
           cache-from: type=gha,scope=web
           cache-to: type=gha,mode=max,scope=web
 
