@@ -1,0 +1,29 @@
+# Контекст сборки — корень репозитория: индекс курса лежит в w5t1/index и не дублируется.
+#   docker build -f w7t1/backend/Dockerfile -t course-assistant-backend .
+FROM python:3.12-slim
+
+# Кэш токена GigaChat и всё временное — в /tmp: код лежит у пользователя без прав на запись.
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    INDEX_DIR=/app/data \
+    OPENAPI_FILE=/app/contract/openapi.yaml \
+    OLLAMA_URL=http://ollama:11434 \
+    HOST=0.0.0.0 \
+    PORT=8080
+
+WORKDIR /app
+COPY w7t1/backend/*.py ./
+COPY w7t1/backend/certs certs
+COPY w7t1/openapi/openapi.yaml contract/openapi.yaml
+COPY w5t1/index/index_structure.json data/index_structure.json
+
+RUN useradd --system --uid 10001 --no-create-home app \
+    && mkdir -p /tmp/w7t1 && chown app:app /tmp/w7t1
+USER app
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD ["python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=4).status == 200 else 1)"]
+
+CMD ["python", "app.py"]

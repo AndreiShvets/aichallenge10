@@ -1,0 +1,41 @@
+# Веб и API на одном адресе: страницы из /srv, всё под /api — бэкенду.
+# Сайта по имени нет (сервер доступен по IP), поэтому слушаем порт 80 без HTTPS.
+# Когда появится домен, замените ":80" на его имя и уберите auto_https off —
+# Caddy выпустит и продлит сертификат сам.
+
+{
+	admin off
+	auto_https off
+}
+
+:80 {
+	root * /srv
+	encode gzip
+
+	handle /api/* {
+		# handle, а не handle_path: префикс /api должен дойти до бэкенда целиком.
+		# Локальная модель отвечает на процессоре: десятки секунд на вопрос — нормально.
+		reverse_proxy backend:8080 {
+			transport http {
+				read_timeout 5m
+				write_timeout 5m
+			}
+		}
+	}
+
+	handle {
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		-Server
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

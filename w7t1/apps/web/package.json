@@ -1,0 +1,28 @@
+{
+  "name": "course-assistant-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Веб-клиент ассистента по курсу: клиент API генерируется из openapi/openapi.yaml",
+  "scripts": {
+    "generate": "openapi-ts",
+    "dev": "npm run generate && vite",
+    "build": "npm run generate && tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "contract": "node contract/contract.mjs"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@hey-api/openapi-ts": "0.99.0",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "ajv": "8.20.0",
+    "typescript": "5.9.3",
+    "vite": "8.4.4",
+    "yaml": "2.9.1"
+  }
+}

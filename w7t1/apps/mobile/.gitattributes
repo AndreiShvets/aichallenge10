@@ -1,0 +1,4 @@
+# Окончания строк фиксируются явно: у обёрток Gradle они зависят от платформы запуска.
+*.bat text eol=crlf
+gradlew text eol=lf
+*.sh text eol=lf

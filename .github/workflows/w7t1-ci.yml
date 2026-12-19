@@ -1,0 +1,238 @@
+name: w7t1 — ассистент по курсу
+
+# Что происходит при изменениях в w7t1:
+#   проверка  — тесты бэкенда на заглушках, контракт живого бэкенда, сборка веба и APK;
+#   выкладка  — только для основной ветки: образы уходят в реестр GitHub,
+#               затем по SSH на сервер, где deploy.sh скачивает их и перезапускает стек.
+# Секреты: W7T1_SSH_KEY — закрытый ключ для выкладки, W7T1_KNOWN_HOSTS — ключ самого сервера.
+# Ключ GigaChat в GitHub не хранится: он лежит только на сервере в файле .env.
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "w7t1/**"
+      - "w5t1/index/**"
+      - ".github/workflows/w7t1-*.yml"
+      - ".dockerignore"
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+# Выкладки не должны накладываться друг на друга: новая ждёт окончания предыдущей.
+concurrency:
+  group: w7t1-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Бэкенд — тесты и контракт
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Тесты без моделей
+        run: python3 -m unittest discover -s w7t1/backend/tests -v
+
+      - name: Запустить бэкенд в режиме заглушек
+        run: |
+          MODEL_PROVIDER=stub python3 w7t1/backend/app.py > backend.log 2>&1 &
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/api/health; then break; fi
+            sleep 1
+          done
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: w7t1/apps/web/package-lock.json
+
+      # Вторая половина contract-first: спецификация сверяется с тем, что реально отдаёт сервер.
+      - name: Проверка контракта живого бэкенда
+        working-directory: w7t1/apps/web
+        run: |
+          npm ci
+          npm run contract -- http://127.0.0.1:8080
+
+  web:
+    name: Веб — сборка
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: w7t1/apps/web/package-lock.json
+
+      # Клиент API перегенерируется из openapi/openapi.yaml, затем строгая проверка типов.
+      - name: Собрать
+        working-directory: w7t1/apps/web
+        run: |
+          npm ci
+          npm run build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: w7t1/apps/web/dist
+          retention-days: 7
+
+  mobile:
+    name: Приложение — сборка APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Запустить бэкенд в режиме заглушек
+        run: |
+          MODEL_PROVIDER=stub python3 w7t1/backend/app.py > backend.log 2>&1 &
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/api/health; then break; fi
+            sleep 1
+          done
+
+      # Тесты клиента ходят из сгенерированного Kotlin-клиента в живой бэкенд — та же проверка
+      # контракта, что для веба, только без телефона. Затем собирается отладочный APK:
+      # он подписан отладочным ключом и ставится на телефон, выкладки не требует.
+      - name: Проверить клиент и собрать APK
+        working-directory: w7t1/apps/mobile
+        run: sh gradlew testDebugUnitTest assembleDebug --no-daemon --console=plain
+
+      - name: Переименовать APK
+        run: |
+          cp w7t1/apps/mobile/app/build/outputs/apk/debug/app-debug.apk \
+             w7t1/apps/mobile/app/build/outputs/apk/debug/course-assistant-debug.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: course-assistant-android
+          path: w7t1/apps/mobile/app/build/outputs/apk/debug/course-assistant-debug.apk
+          retention-days: 14
+
+  images:
+    name: Образы — сборка и публикация
+    # Для запросов на слияние образы не нужны: их соберёт и опубликует коммит в main.
+    if: github.event_name != 'pull_request'
+    needs: [backend, web]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      backend_image: ${{ steps.meta.outputs.backend_image }}
+      web_image: ${{ steps.meta.outputs.web_image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: w7t1/apps/web/dist
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Имена образов
+        id: meta
+        run: |
+          echo "backend_image=ghcr.io/${{ github.repository_owner }}/aichallenge10-w7t1-backend:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "web_image=ghcr.io/${{ github.repository_owner }}/aichallenge10-w7t1-web:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: w7t1/backend/Dockerfile
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.backend_image }}
+            ghcr.io/${{ github.repository_owner }}/aichallenge10-w7t1-backend:latest
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: w7t1/apps/web/Dockerfile
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.web_image }}
+            ghcr.io/${{ github.repository_owner }}/aichallenge10-w7t1-web:latest
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
+  deploy:
+    name: Выкладка на сервер
+    if: github.event_name != 'pull_request'
+    needs: images
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      SSH_HOST: 157.22.189.108
+      SSH_USER: veai
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ключ и ключи сервера
+        env:
+          SSH_KEY: ${{ secrets.W7T1_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.W7T1_KNOWN_HOSTS }}
+        run: |
+          install -m 600 /dev/null ~/.ssh/w7t1_deploy
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/w7t1_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      # Образы в реестре закрытые: серверу на время выкладки передаётся краткоживущий токен действия.
+      - name: Передать файлы выкладки и войти в реестр на сервере
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          SSH="ssh -i ~/.ssh/w7t1_deploy -o BatchMode=yes -o ConnectTimeout=20 $SSH_USER@$SSH_HOST"
+          $SSH "mkdir -p ~/course-assistant"
+          tar -C w7t1/deploy --exclude=.env -czf - . | $SSH "tar -C ~/course-assistant -xzf -"
+          printf '%s' "$REGISTRY_TOKEN" | $SSH "docker login ghcr.io -u $ACTOR --password-stdin"
+
+      - name: Скачать образы и перезапустить стек
+        run: |
+          ssh -i ~/.ssh/w7t1_deploy -o BatchMode=yes -o ConnectTimeout=20 $SSH_USER@$SSH_HOST \
+            "cd ~/course-assistant && BACKEND_IMAGE='${{ needs.images.outputs.backend_image }}' WEB_IMAGE='${{ needs.images.outputs.web_image }}' sh deploy.sh"
+
+      - name: Выйти из реестра на сервере
+        if: always()
+        run: |
+          ssh -i ~/.ssh/w7t1_deploy -o BatchMode=yes -o ConnectTimeout=20 $SSH_USER@$SSH_HOST "docker logout ghcr.io" || true
+
+      # Проверка снаружи: адрес должен отвечать и пользователю, и телефону.
+      - name: Проверка снаружи
+        run: |
+          curl -fsS --retry 10 --retry-delay 3 --retry-connrefused "http://$SSH_HOST/api/health"
+          echo
+          curl -fsS -o /dev/null -w "страница: HTTP %{http_code}\n" "http://$SSH_HOST/"

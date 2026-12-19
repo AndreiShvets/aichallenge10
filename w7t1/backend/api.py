@@ -1,0 +1,181 @@
+"""HTTP-API сервиса на стандартной библиотеке: маршруты, JSON, ошибки и журнал запросов.
+
+Маршруты и формы ответов описаны в openapi/openapi.yaml; здесь они лишь исполняются.
+Текст вопроса в журнал не попадает — только путь, статус и время: вопрос может содержать что угодно.
+"""
+
+from __future__ import annotations
+
+import json
+import signal
+import sys
+import threading
+import time
+import traceback
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+from assistant import Assistant
+from config import Settings
+from gigachat_client import GigaChatError
+from llm import LlmError
+from ollama_client import OllamaError
+
+# Те же границы, что в контракте; здесь они проверяются ещё раз, чтобы контракт и код не разошлись.
+MIN_QUESTION = 3
+MAX_QUESTION = 1000
+MAX_BODY_BYTES = 16 * 1024
+UNAVAILABLE_MESSAGE = "Не ответила ни локальная модель, ни облако. Попробуйте позже."
+
+
+class ApiError(Exception):
+    """Ответ с кодом ошибки: 400 для неверного запроса, 404 для неизвестного пути."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+@dataclass(frozen=True)
+class Route:
+    """Что нужно обработчику запросов: конвейер, файл спецификации, режим журнала."""
+
+    assistant: Assistant
+    openapi_file: Path
+    quiet: bool = False
+
+
+def make_handler(route: Route) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        server_version = "CourseAssistant"
+        status_sent = 0
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 — сигнатура базового класса
+            """Стандартный журнал доступа заменён своим, без строки запроса."""
+
+        def do_GET(self) -> None:
+            started = time.monotonic()
+            try:
+                if self.path == "/api/health":
+                    self._json(200, route.assistant.health())
+                elif self.path == "/api/openapi.yaml":
+                    self._send(200, route.openapi_file.read_bytes(), "application/yaml; charset=utf-8")
+                else:
+                    raise ApiError(404, "Нет такого ресурса")
+            except ApiError as exc:
+                self._json(exc.status, {"error": exc.message})
+            except OSError:
+                # Спецификация не читается: сервис без контракта отвечать не должен.
+                self._internal(RuntimeError("не читается файл спецификации"))
+            except Exception as exc:  # noqa: BLE001 — любая ошибка должна стать ответом 500, а не обрывом связи
+                self._internal(exc)
+            self._log("GET", started)
+
+        def do_POST(self) -> None:
+            started = time.monotonic()
+            answered_by = ""
+            try:
+                if self.path != "/api/ask":
+                    self._drain()
+                    raise ApiError(404, "Нет такого ресурса")
+                question = self._question()
+                answer = route.assistant.ask(question)
+                answered_by = answer.answered_by
+                self._json(200, answer.to_dict())
+            except ApiError as exc:
+                self._json(exc.status, {"error": exc.message})
+            except LlmError:
+                self._json(503, {"error": UNAVAILABLE_MESSAGE})
+            except (OllamaError, GigaChatError) as exc:
+                print(f"ошибка модели: {exc}", file=sys.stderr, flush=True)
+                self._json(503, {"error": UNAVAILABLE_MESSAGE})
+            except Exception as exc:  # noqa: BLE001
+                self._internal(exc)
+            self._log("POST", started, answered_by)
+
+        def _question(self) -> str:
+            """Вопрос из JSON-тела, уже проверенный по границам контракта."""
+            raw = self.headers.get("Content-Length")
+            if raw is None or not raw.isascii() or not raw.isdecimal():
+                self.close_connection = True
+                raise ApiError(400, "Нужен Content-Length и JSON-тело с полем question")
+            size = int(raw)
+            if size > MAX_BODY_BYTES:
+                self.close_connection = True
+                raise ApiError(400, f"Тело запроса больше {MAX_BODY_BYTES} байт")
+            body = self.rfile.read(size)
+            try:
+                payload = json.loads(body.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError) as exc:
+                raise ApiError(400, "Тело запроса не является JSON") from exc
+            if not isinstance(payload, dict) or not isinstance(payload.get("question"), str):
+                raise ApiError(400, "В JSON должно быть поле question со строкой")
+            question = payload["question"].strip()
+            if len(question) < MIN_QUESTION:
+                raise ApiError(400, f"Вопрос короче {MIN_QUESTION} символов")
+            if len(question) > MAX_QUESTION:
+                raise ApiError(400, f"Вопрос длиннее {MAX_QUESTION} символов")
+            return question
+
+        def _drain(self) -> None:
+            """Дочитать тело, чтобы соединение можно было использовать дальше."""
+            raw = self.headers.get("Content-Length")
+            if raw and raw.isascii() and raw.isdecimal() and int(raw) <= MAX_BODY_BYTES:
+                self.rfile.read(int(raw))
+            else:
+                self.close_connection = True
+
+        def _json(self, status: int, payload: dict[str, Any]) -> None:
+            self._send(status, json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                       "application/json; charset=utf-8")
+
+        def _send(self, status: int, body: bytes, content_type: str) -> None:
+            self.status_sent = status
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _internal(self, exc: BaseException) -> None:
+            traceback.print_exc(file=sys.stderr)
+            sys.stderr.flush()
+            self._json(500, {"error": "Внутренняя ошибка сервиса"})
+
+        def _log(self, method: str, started: float, answered_by: str = "") -> None:
+            if route.quiet:
+                return
+            record = {"ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"), "method": method,
+                      "path": self.path.split("?")[0], "status": self.status_sent,
+                      "ms": int((time.monotonic() - started) * 1000)}
+            if answered_by:
+                record["answered_by"] = answered_by
+            print(json.dumps(record, ensure_ascii=False), flush=True)
+
+    return Handler
+
+
+def serve(settings: Settings, assistant: Assistant, quiet: bool = False) -> int:
+    """Поднимает сервер и обслуживает запросы до SIGTERM или SIGINT."""
+    server = ThreadingHTTPServer((settings.host, settings.port), make_handler(Route(assistant, settings.openapi_file, quiet)))
+    server.daemon_threads = True
+    print(f"Ассистент по курсу слушает {settings.host}:{settings.port}. Фрагментов в индексе: "
+          f"{len(assistant.chunks)}.", flush=True)
+
+    def terminate(signum: int, frame: Any) -> None:  # noqa: ARG001 — сигнатура обработчика сигнала
+        # shutdown() блокирует до выхода цикла, поэтому её нельзя вызывать в самом обработчике сигнала.
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, terminate)
+    signal.signal(signal.SIGINT, terminate)
+    try:
+        server.serve_forever(poll_interval=0.5)
+    finally:
+        server.server_close()
+    return 0

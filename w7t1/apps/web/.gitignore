@@ -1,0 +1,7 @@
+node_modules/
+
+# Сборка веба: результат `npm run build`, его забирает образ.
+dist/
+
+# Клиент API генерируется из openapi/openapi.yaml перед каждой сборкой — в репозитории не хранится.
+src/api/generated/

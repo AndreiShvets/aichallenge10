@@ -1,0 +1,72 @@
+# Стек ассистента: Ollama с моделями, бэкенд и веб за одним адресом.
+#
+# Адреса образов можно переопределить переменными окружения (это делает deploy.sh и CI):
+#   BACKEND_IMAGE=… WEB_IMAGE=… docker compose up -d
+# Без них берётся последний опубликованный образ, поэтому ps и logs работают сами.
+# Секреты (ключ GigaChat) лежат рядом в файле .env — он на сервере и в репозиторий не попадает.
+
+name: course-assistant
+
+services:
+  ollama:
+    image: ollama/ollama:0.40.19
+    environment:
+      # Не выгружать модель между вопросами: повторная загрузка стоит нескольких секунд.
+      OLLAMA_KEEP_ALIVE: 1h
+      OLLAMA_NUM_PARALLEL: 1
+    volumes:
+      - ollama:/root/.ollama
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  models:
+    # Разовая загрузка моделей в общий том: при повторном запуске уже скачанное пропускается.
+    image: ollama/ollama:0.40.19
+    # Точка входа образа — сама программа ollama, поэтому оболочку указываем явно.
+    entrypoint: ["/bin/sh", "-c"]
+    command: ['ollama pull "$EMBED_MODEL" && ollama pull "$LOCAL_MODEL"']
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}
+      LOCAL_MODEL: ${LOCAL_MODEL:-qwen2.5:7b}
+    volumes:
+      - ollama:/root/.ollama
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
+
+  backend:
+    # По умолчанию — последний опубликованный образ; CI подставляет образ с тегом конкретного коммита.
+    image: ${BACKEND_IMAGE:-ghcr.io/andreishvets/aichallenge10-w7t1-backend:latest}
+    env_file:
+      - .env
+    environment:
+      OLLAMA_URL: http://ollama:11434
+    depends_on:
+      models:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    # Код менять нельзя и незачем: всё writable — в /tmp.
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+
+  web:
+    image: ${WEB_IMAGE:-ghcr.io/andreishvets/aichallenge10-w7t1-web:latest}
+    ports:
+      - "80:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  ollama:

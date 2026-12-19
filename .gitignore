@@ -3,6 +3,9 @@
 .env.*
 !.env.example
 
+# Локальные SSH-ключи
+.ssh/
+
 # Кэш токенов и артефакты Python
 .cache/
 __pycache__/

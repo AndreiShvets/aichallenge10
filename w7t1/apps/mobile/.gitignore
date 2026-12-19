@@ -1,0 +1,11 @@
+# Локальные пути к SDK и результаты сборки.
+local.properties
+.gradle/
+build/
+app/build/
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk.idsig

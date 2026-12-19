@@ -1,0 +1,239 @@
+openapi: 3.1.0
+
+info:
+  title: Ассистент по курсу
+  version: 0.1.0
+  description: >
+    Отвечает на вопросы по документации курса: ищет нужные фрагменты в индексе,
+    сначала отвечает локальной моделью, проверяет ответ и при провале проверки
+    переспрашивает облако. Ответ всегда сопровождается цитатами из источника.
+    Эта спецификация — единственный источник истины: клиенты веба и мобильного
+    приложения генерируются из неё.
+
+# Адрес сервера намеренно не указан: веб ходит относительно адреса самой страницы,
+# мобильное приложение получает адрес из собственной настройки.
+
+tags:
+  - name: assistant
+    description: Вопросы по документации курса
+
+paths:
+  /api/health:
+    get:
+      tags: [assistant]
+      operationId: getHealth
+      summary: Состояние сервиса
+      description: Готовность локальной модели, облака и индекса; отвечает без вызова моделей.
+      responses:
+        "200":
+          description: Состояние на момент запроса
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+
+  /api/ask:
+    post:
+      tags: [assistant]
+      operationId: ask
+      summary: Задать вопрос по документации курса
+      description: >
+        Один вопрос — один ответ. Ответ может быть дан правилом в коде (в документах
+        курса ничего не найдено), локальной моделью или облаком. Занимает от долей
+        секунды до полуминуты: локальная модель на сервере работает на процессоре.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AskRequest"
+      responses:
+        "200":
+          description: Ответ получен (в том числе честный отказ, если ответа в курсе нет)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Answer"
+        "400":
+          description: Запрос не прошёл проверку (пустой или слишком длинный вопрос, не JSON)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: Не ответила ни локальная модель, ни облако
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/openapi.yaml:
+    get:
+      tags: [assistant]
+      operationId: getContract
+      summary: Спецификация API
+      description: Та самая спецификация, из которой сгенерированы клиенты.
+      responses:
+        "200":
+          description: Текст спецификации в YAML
+          content:
+            application/yaml:
+              schema:
+                type: string
+
+components:
+  schemas:
+    AskRequest:
+      type: object
+      additionalProperties: false
+      required: [question]
+      properties:
+        question:
+          type: string
+          minLength: 3
+          maxLength: 1000
+          description: Вопрос по документации курса, в свободной формулировке
+          examples:
+            - Какой порт слушает сервер chain в w4t5?
+
+    Source:
+      type: object
+      additionalProperties: false
+      required: [source, section, quote, verified]
+      properties:
+        source:
+          type: string
+          description: Файл-источник, из которого взята цитата
+          examples: ["w4t5/README.md"]
+        section:
+          type: string
+          description: Раздел источника; пустая строка, если его нет
+        quote:
+          type: string
+          description: Цитата из источника, на которой основан ответ
+        verified:
+          type: boolean
+          description: Найдена ли цитата в источнике дословно
+
+    Retrieval:
+      type: object
+      additionalProperties: false
+      required: [method, best_cosine, fragments]
+      properties:
+        method:
+          type: string
+          enum: [vector+bm25, bm25]
+          description: Чем искали фрагменты; один BM25 — если модель эмбеддингов была недоступна
+        best_cosine:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Сходство вопроса с самым близким фрагментом индекса
+        fragments:
+          type: integer
+          minimum: 0
+          description: Сколько фрагментов ушло в промпт
+
+    Answer:
+      type: object
+      additionalProperties: false
+      required:
+        [question, answer, found, sources, answered_by, model, local_attempts, local_failures,
+         cloud_failed, retrieval, took_ms]
+      properties:
+        question:
+          type: string
+          description: Вопрос как он задан
+        answer:
+          type: string
+          description: Текст ответа; при found=false — объяснение, почему ответа нет
+        found:
+          type: boolean
+          description: Найден ли ответ в документах курса
+        sources:
+          type: array
+          items:
+            $ref: "#/components/schemas/Source"
+          description: Цитаты, на которых основан ответ; пусто при found=false
+        answered_by:
+          type: string
+          enum: [rules, local, cloud]
+          description: >
+            Кто ответил: rules — код без модели (в документах курса ничего не найдено),
+            local — локальная модель на сервере, cloud — облако, если локальный ответ
+            не прошёл проверку
+        model:
+          type: string
+          description: Имя модели, которая ответила; пусто для rules
+        local_attempts:
+          type: integer
+          minimum: 0
+          description: Сколько раз переспрашивалась локальная модель
+        local_failures:
+          type: array
+          items:
+            type: string
+          description: Почему локальный ответ не приняли; пусто, если он прошёл проверку
+        cloud_failed:
+          type: boolean
+          description: >
+            Облако не ответило, поэтому выдан локальный ответ вместе с замечаниями
+            к нему из local_failures
+        retrieval:
+          $ref: "#/components/schemas/Retrieval"
+        took_ms:
+          type: integer
+          minimum: 0
+          description: Время обработки вопроса
+
+    Component:
+      type: object
+      additionalProperties: false
+      required: [ok, model, detail]
+      properties:
+        ok:
+          type: boolean
+          description: Готов ли компонент к работе
+        model:
+          type: string
+          description: Имя модели компонента
+        detail:
+          type: string
+          description: Пояснение; пусто, если всё в порядке
+
+    Health:
+      type: object
+      additionalProperties: false
+      required: [status, version, index, local, cloud, embedder]
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+          description: ok — всё готово; degraded — сервис отвечает, но что-то недоступно
+        version:
+          type: string
+          description: Версия сервиса из спецификации
+        index:
+          type: object
+          additionalProperties: false
+          required: [chunks]
+          properties:
+            chunks:
+              type: integer
+              minimum: 0
+              description: Сколько фрагментов в индексе документации
+        local:
+          $ref: "#/components/schemas/Component"
+        cloud:
+          $ref: "#/components/schemas/Component"
+        embedder:
+          $ref: "#/components/schemas/Component"
+
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: Что пошло не так, без внутренних деталей
