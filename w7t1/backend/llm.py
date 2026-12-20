@@ -146,7 +146,7 @@ def _complete_gigachat(backend: Backend, prompt: str, schema: dict[str, Any] | N
         # Токен берётся перед каждым запросом: клиент сам берёт его из кэша, пока не истёк.
         token = backend.gigachat.get_access_token(True)
         with gate("gigachat"):
-            data = retry_transient(lambda: backend.gigachat.chat_messages(token, body), pause=3.0)
+            data = retry_transient(lambda: backend.gigachat.chat_messages(token, body), attempts=3, pause=3.0)
     except GigaChatError as exc:
         raise LlmError(str(exc)) from exc
     choice = (data.get("choices") or [{}])[0]

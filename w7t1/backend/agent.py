@@ -92,7 +92,8 @@ class GigaChatModel:
         try:
             token = self.backend.gigachat.get_access_token(True)
             with gate("gigachat"):
-                data = retry_transient(lambda: self.backend.gigachat.chat_messages(token, body))  # 5xx и обрывы повторяем один раз
+                # 429/5xx/обрывы повторяем до двух раз с паузой: облако под нагрузкой отвечает 429 дольше секунды
+                data = retry_transient(lambda: self.backend.gigachat.chat_messages(token, body), attempts=3, pause=2.0)
         except BusyError as exc:
             METRICS.record_model("gigachat", self.model, None, time.monotonic() - started, "busy")
             raise LlmError("очередь к облаку переполнена") from exc
