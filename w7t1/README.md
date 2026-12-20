@@ -55,11 +55,12 @@ w7t1/
 │   ├── assistant.py              retrieve → локальная модель → проверки → облако; health
 │   ├── agent.py, tools.py, notes.py   агент с инструментами (w7t2): цикл модели, реестр инструментов, заметки устройств
 │   ├── metrics.py, pricing.py, observer.py, scheduler.py, mailer.py   мониторинг и агент-наблюдатель (w7t3)
+│   ├── cache.py, limits.py, resilience.py   кэш ответов, лимиты с 429, очереди и повторы (w7t4)
 │   ├── rag.py, verify.py, retrieval.py, llm.py, ollama_client.py, gigachat_client.py   пайплайн из w6t5
 │   ├── config.py                 настройки из окружения и .env
 │   ├── app.py                    точка входа
 │   ├── Dockerfile                образ с индексом курса, работа от непривилегированного пользователя
-│   └── tests/                    74 теста на заглушках и сценарной модели
+│   └── tests/                    109 тестов на заглушках и сценарной модели
 ├── index/index_structure.json  индекс курса: 41 документ, 467 фрагментов (недели 1–7)
 ├── tools/build_index.py         пересборка индекса индексатором w5t1
 ├── apps/web/                     React 19 + TypeScript + Vite

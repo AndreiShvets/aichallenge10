@@ -96,6 +96,45 @@
       "options": { "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi" } },
       "targets": [ { "refId": "A", "datasource": { "type": "prometheus", "uid": "prometheus" },
         "expr": "sum by (kind) (increase(agent_retries_total[1h]))", "legendFormat": "{{kind}}" } ]
+    },
+    {
+      "id": 11, "type": "timeseries", "title": "Кэш ответов за час: попадания и промахи",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 32 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi" } },
+      "targets": [ { "refId": "A", "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "expr": "sum by (kind, result) (increase(cache_lookups_total[1h]))", "legendFormat": "{{kind}} {{result}}" } ]
+    },
+    {
+      "id": 12, "type": "timeseries", "title": "Отказы: лимиты и очередь (429 / busy)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 32 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "refId": "A", "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "sum by (reason) (increase(requests_rejected_total[1h]))", "legendFormat": "лимит {{reason}}" },
+        { "refId": "B", "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "sum by (gate) (increase(gate_rejected_total[1h]))", "legendFormat": "очередь {{gate}}" } ]
+    },
+    {
+      "id": 13, "type": "timeseries", "title": "Ожидание в очереди к модели, p95 (с)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 40 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi" } },
+      "targets": [ { "refId": "A", "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "expr": "histogram_quantile(0.95, sum by (le, gate) (rate(gate_wait_seconds_bucket[5m])))", "legendFormat": "{{gate}}" } ]
+    },
+    {
+      "id": 14, "type": "stat", "title": "Доля попаданий в кэш за час",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 40 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "thresholds": { "mode": "absolute", "steps": [ { "color": "blue", "value": null }, { "color": "green", "value": 0.2 } ] } }, "overrides": [] },
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": [ "lastNotNull" ] }, "textMode": "auto" },
+      "targets": [ { "refId": "A", "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "expr": "sum(increase(cache_lookups_total{result=\"hit\"}[1h])) / clamp_min(sum(increase(cache_lookups_total[1h])), 1e-9)" } ]
     }
   ]
 }
