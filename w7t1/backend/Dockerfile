@@ -20,7 +20,9 @@ COPY w7t1/openapi/openapi.yaml contract/openapi.yaml
 COPY w7t1/index/index_structure.json data/index_structure.json
 
 RUN useradd --system --uid 10001 --no-create-home app \
-    && mkdir -p /tmp/w7t1 && chown app:app /tmp/w7t1
+    # /data — точка монтирования тома заметок: новый именованный том наследует владельца каталога из образа,
+    # иначе он остаётся у root и контейнер без прав не может записать заметки.
+    && mkdir -p /tmp/w7t1 /data && chown app:app /tmp/w7t1 /data
 USER app
 
 EXPOSE 8080
