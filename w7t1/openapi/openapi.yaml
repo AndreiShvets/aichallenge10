@@ -2,7 +2,7 @@ openapi: 3.1.0
 
 info:
   title: Ассистент по курсу
-  version: 0.4.0
+  version: 0.5.0
   description: >
     Отвечает на вопросы по документации курса: ищет нужные фрагменты в индексе,
     сначала отвечает локальной моделью, проверяет ответ и при провале проверки
@@ -90,6 +90,28 @@ paths:
             application/yaml:
               schema:
                 type: string
+
+  /api/course-map:
+    get:
+      tags: [assistant]
+      operationId: getCourseMap
+      summary: Карта курса
+      description: >
+        Задания курса и их связи «задание опирается на задание» — для схемы в интерфейсе.
+        Готовый JSON, собранный w7t5/build_map.py из README заданий; модели не вызываются.
+      responses:
+        "200":
+          description: Карта курса
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CourseMap"
+        "404":
+          description: Карта ещё не собрана (нет файла course_map.json)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
   /api/chat:
     post:
@@ -248,6 +270,73 @@ components:
         pattern: "^[A-Za-z0-9_-]{8,64}$"
 
   schemas:
+    CourseMap:
+      type: object
+      additionalProperties: false
+      required: [built_at, model, nodes, edges]
+      properties:
+        built_at:
+          type: string
+          description: Когда собрана карта (ISO 8601, UTC)
+        model:
+          type: string
+          description: Модель, извлекавшая описания и связи
+        nodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/MapNode"
+        edges:
+          type: array
+          items:
+            $ref: "#/components/schemas/MapEdge"
+
+    MapNode:
+      type: object
+      additionalProperties: false
+      required: [id, week, number, title, summary, topics, depends_on]
+      properties:
+        id:
+          type: string
+          description: Код задания, например w4t5
+        week:
+          type: integer
+          minimum: 1
+          maximum: 7
+          description: Неделя курса — столбец на карте
+        number:
+          type: integer
+          minimum: 1
+          maximum: 5
+          description: Номер задания в неделе — строка на карте
+        title:
+          type: string
+          description: Короткое название задания
+        summary:
+          type: string
+          description: Одно предложение о задании; пусто, если модель не ответила
+        topics:
+          type: array
+          items:
+            type: string
+          description: 2–4 ключевых слова (технологии и приёмы)
+        depends_on:
+          type: array
+          items:
+            type: string
+          description: Коды заданий, на которые опирается это задание
+
+    MapEdge:
+      type: object
+      additionalProperties: false
+      required: [from, to]
+      properties:
+        from:
+          type: string
+          description: Задание, которое опирается на другое
+        to:
+          type: string
+          description: Задание-предпосылка
+
     ChatRequest:
       type: object
       additionalProperties: false

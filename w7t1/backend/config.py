@@ -14,7 +14,7 @@ from pathlib import Path
 BACKEND_DIR = Path(__file__).resolve().parent
 SERVICE_DIR = BACKEND_DIR.parent
 REPO_ROOT = SERVICE_DIR.parent
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 LOCAL_MODEL = "qwen2.5:7b"
 CLOUD_MODEL = "GigaChat"
 EMBED_MODEL = "nomic-embed-text"
@@ -66,6 +66,8 @@ class Settings:
     stub: bool  # модели заменены заглушками: тесты и CI без Ollama и GigaChat
     # Заметки и агент: значения по умолчанию — тесты и локальный запуск не обязаны их задавать.
     notes_file: Path = SERVICE_DIR / "data" / "notes.json"
+    # Карта курса (w7t5): JSON, собранный w7t5/build_map.py; лежит в репозитории рядом с заданием.
+    map_file: Path = REPO_ROOT / "w7t5" / "course_map.json"
     agent_steps: int = 6
     agent_model: str = ""  # пусто — агент на той же облачной модели, что и /api/ask
     # Наблюдатель (w7t3): агрегаты из Prometheus, ежедневная сводка и предупреждения по почте.
@@ -163,6 +165,7 @@ def load_settings() -> Settings:
         retries=integer("RETRIES", 2),
         stub=os.environ.get("MODEL_PROVIDER", "real").strip().lower() == "stub",
         notes_file=Path(os.environ.get("NOTES_FILE") or SERVICE_DIR / "data" / "notes.json"),
+        map_file=Path(os.environ.get("MAP_FILE") or REPO_ROOT / "w7t5" / "course_map.json"),
         agent_steps=integer("AGENT_STEPS", 6),
         agent_model=os.environ.get("AGENT_MODEL", "").strip(),
         prometheus_url=os.environ.get("PROMETHEUS_URL", "http://127.0.0.1:9090").strip(),

@@ -1,7 +1,7 @@
-import { ask, chat, confirmChat, getHealth, listNotes, type Answer, type ChatResponse, type Health, type Note } from './client';
+import { ask, chat, confirmChat, getCourseMap, getHealth, listNotes, type Answer, type ChatResponse, type CourseMap, type Health, type Note } from './client';
 import { deviceId } from './deviceId';
 
-export type { Answer, ChatResponse, Health, Note } from './client';
+export type { Answer, ChatResponse, CourseMap, Health, Note } from './client';
 
 // Облачная модель выбирает инструменты за секунды; запас — на медленный ответ и подтверждение.
 export const REQUEST_TIMEOUT_MS = 60_000;
@@ -10,6 +10,7 @@ export const ASK_TIMEOUT_MS = 180_000;
 export type AskResult = { ok: true; answer: Answer } | { ok: false; message: string };
 export type ChatResult = { ok: true; response: ChatResponse } | { ok: false; message: string };
 export type NotesResult = { ok: true; notes: Note[] } | { ok: false; message: string };
+export type CourseMapResult = { ok: true; map: CourseMap } | { ok: false; message: string };
 
 /** Текст ошибки из тела ответа контракта ({ error }) или запасное сообщение. */
 function describeError(error: unknown): string {
@@ -73,6 +74,16 @@ export async function fetchNotes(): Promise<NotesResult> {
   try {
     const { data, error } = await listNotes({ headers: { 'X-Client-Id': deviceId() } });
     return data ? { ok: true, notes: data.notes } : { ok: false, message: describeError(error) };
+  } catch (failure) {
+    return { ok: false, message: describeFailure(failure) };
+  }
+}
+
+/** Карта курса: готовый JSON из /api/course-map, модели не вызываются. */
+export async function fetchCourseMap(): Promise<CourseMapResult> {
+  try {
+    const { data, error } = await getCourseMap({ signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    return data ? { ok: true, map: data } : { ok: false, message: describeError(error) };
   } catch (failure) {
     return { ok: false, message: describeFailure(failure) };
   }

@@ -66,7 +66,7 @@ const answer = await call('POST', '/api/ask', JSON.stringify({ question: 'Как
 check('POST /api/ask → 200', answer.status === 200, `статус ${answer.status}`);
 expectSchema('POST /api/ask', answer, 'Answer');
 if (answer.data) {
-  check('answered_by — одно из значений контракта', ['rules', 'local', 'cloud'].includes(answer.data.answered_by),
+  check('answered_by — одно из значений контракта', ['rules', 'local', 'cloud', 'cache'].includes(answer.data.answered_by),
         `answered_by=${answer.data.answered_by}`);
   check('цитаты помечены признаком дословности',
         answer.data.sources.every((source) => typeof source.verified === 'boolean'),
@@ -107,6 +107,18 @@ try {
 check('GET /api/openapi.yaml отдаёт ту же спецификацию',
       servedStatus === 200 && servedText === readFileSync(SPEC_PATH, 'utf8').replace(/\r\n/g, '\n'));
 
+// --- карта курса (w7t5) ---
+const courseMap = await call('GET', '/api/course-map');
+check('GET /api/course-map → 200', courseMap.status === 200, `статус ${courseMap.status}`);
+expectSchema('GET /api/course-map', courseMap, 'CourseMap');
+if (courseMap.data) {
+  const ids = new Set(courseMap.data.nodes.map((node) => node.id));
+  check('узлы карты уникальны и связаны только с существующими',
+        ids.size === courseMap.data.nodes.length
+          && courseMap.data.edges.every((edge) => ids.has(edge.from) && ids.has(edge.to) && edge.from !== edge.to),
+        `узлов: ${ids.size}, рёбер: ${courseMap.data.edges.length}`);
+}
+
 // --- помощник с инструментами ---
 const tools = await call('GET', '/api/tools');
 check('GET /api/tools → 200', tools.status === 200, `статус ${tools.status}`);
@@ -131,6 +143,8 @@ expectSchema('POST /api/chat', chat, 'ChatResponse');
 if (chat.data) {
   check('статус диалога — одно из значений контракта', ['answer', 'clarify', 'confirm'].includes(chat.data.status),
         `status=${chat.data.status}`);
+  check('answered_by чата — одно из значений контракта', ['model', 'rule', 'cache'].includes(chat.data.answered_by),
+        `answered_by=${chat.data.answered_by}`);
   check('журнал вызовов заполнен по контракту',
         chat.data.tool_log.every((item) => typeof item.tool === 'string' && ['ok', 'error', 'pending', 'rejected'].includes(item.outcome)),
         `вызовов: ${chat.data.tool_log.length}`);

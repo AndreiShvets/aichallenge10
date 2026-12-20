@@ -63,11 +63,14 @@ class Route:
     quiet: bool = False
     cache: AnswerCache | None = None
     limiter: Limiter | None = None
+    # Карта курса (w7t5): готовый JSON от build_map.py, без вызовов моделей.
+    map_file: Path | None = None
 
 
 def make_handler(route: Route) -> type[BaseHTTPRequestHandler]:
     # Метки пути для метрик: неизвестные пути схлопываются в other, чтобы число серий не росло от сканеров.
-    known_paths = {"/api/health", "/api/tools", "/api/notes", "/api/openapi.yaml", "/api/ask", "/api/chat", "/api/chat/confirm"}
+    known_paths = {"/api/health", "/api/tools", "/api/notes", "/api/openapi.yaml", "/api/course-map",
+                   "/api/ask", "/api/chat", "/api/chat/confirm"}
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -108,6 +111,10 @@ def make_handler(route: Route) -> type[BaseHTTPRequestHandler]:
                     self._json(200, {"notes": notes, "total": len(notes)})
                 elif self.path == "/api/openapi.yaml":
                     self._send(200, route.openapi_file.read_bytes(), "application/yaml; charset=utf-8")
+                elif self.path == "/api/course-map":
+                    if route.map_file is None or not route.map_file.is_file():
+                        raise ApiError(404, "Карта курса не собрана: запустите w7t5/build_map.py")
+                    self._send(200, route.map_file.read_bytes(), "application/json; charset=utf-8")
                 else:
                     raise ApiError(404, "Нет такого ресурса")
             except ApiError as exc:
@@ -292,7 +299,8 @@ def serve(settings: Settings, assistant: Assistant, agent: Agent, quiet: bool = 
           cache: AnswerCache | None = None, limiter: Limiter | None = None) -> int:
     """Поднимает сервер и обслуживает запросы до SIGTERM или SIGINT."""
     server = ThreadingHTTPServer((settings.host, settings.port),
-                                 make_handler(Route(assistant, agent, agent.notes, settings.openapi_file, quiet, cache, limiter)))
+                                 make_handler(Route(assistant, agent, agent.notes, settings.openapi_file, quiet, cache, limiter,
+                                                    settings.map_file)))
     server.daemon_threads = True
     print(f"Ассистент по курсу слушает {settings.host}:{settings.port}. Фрагментов в индексе: "
           f"{len(assistant.chunks)}, инструментов агента: {len(agent.registry.describe())}.", flush=True)

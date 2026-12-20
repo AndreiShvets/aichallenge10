@@ -5,6 +5,7 @@ import {
 } from './api/service';
 import { ChatInput } from './components/ChatInput';
 import { ChatThread, type ChatEntry } from './components/ChatThread';
+import { CourseMapPanel } from './components/CourseMapPanel';
 import { HealthBadge } from './components/HealthBadge';
 import { NotesPanel } from './components/NotesPanel';
 
@@ -140,6 +141,8 @@ export default function App() {
         </section>
         <NotesPanel notes={notes} problem={notesProblem} onRefresh={refreshNotes} />
       </div>
+
+      <CourseMapPanel busy={busy} onAsk={(question) => void handleSend(question)} />
     </main>
   );
 }

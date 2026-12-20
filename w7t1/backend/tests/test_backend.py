@@ -181,7 +181,7 @@ class RetrievalTest(unittest.TestCase):
         # Так сервис работает в CI: настоящие индекс и конвейер, модели — заглушки.
         with patch.dict("os.environ", {"MODEL_PROVIDER": "stub"}):
             built = build_assistant(load_settings())
-        self.assertEqual(len(built.chunks), 467)
+        self.assertEqual(len(built.chunks), 512)
         self.assertEqual(built.ask("zzz qqq ww").answered_by, "rules")  # нет ни векторного, ни лексического попадания
         answer = built.ask(QUESTION)
         # Заглушка эмбеддера отвечает, поэтому идут оба канала; сходство с индексом при этом около нуля.
@@ -320,7 +320,7 @@ class ApiTest(unittest.TestCase):
         service = make_assistant()
         # Агент на заглушке модели и с заметками во временном файле: диалоги и заметки проверяются без сети.
         agent = build_agent(replace(settings(), notes_file=Path(tempfile.mkdtemp()) / "notes.json"), service)
-        cls.route = api.Route(service, agent, agent.notes, settings().openapi_file, quiet=True)
+        cls.route = api.Route(service, agent, agent.notes, settings().openapi_file, quiet=True, map_file=settings().map_file)
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), api.make_handler(cls.route))
         cls.url = f"http://127.0.0.1:{cls.server.server_address[1]}"
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
@@ -349,6 +349,21 @@ class ApiTest(unittest.TestCase):
         status, spec = self.call("GET", "/api/openapi.yaml", raw=True)
         self.assertEqual(status, 200)
         self.assertTrue(spec.startswith("openapi: 3.1.0"))
+
+    def test_course_map_is_served_from_the_built_file(self) -> None:
+        status, payload = self.call("GET", "/api/course-map")
+        self.assertEqual(status, 200)
+        self.assertEqual(set(payload), {"built_at", "model", "nodes", "edges"})
+        nodes = {node["id"]: node for node in payload["nodes"]}
+        self.assertIn("w4t5", nodes)
+        self.assertGreater(len(nodes), 30)
+        self.assertEqual(len(nodes), len(payload["nodes"]))  # коды заданий не повторяются
+        expected = {(node_id, dep) for node_id, node in nodes.items() for dep in node["depends_on"]}
+        self.assertEqual({(edge["from"], edge["to"]) for edge in payload["edges"]}, expected)
+        for node in payload["nodes"]:
+            self.assertEqual(set(node), {"id", "week", "number", "title", "summary", "topics", "depends_on"})
+            self.assertTrue(all(dep in nodes and dep != node["id"] for dep in node["depends_on"]))
+            self.assertTrue(1 <= node["week"] <= 7 and 1 <= node["number"] <= 5)
 
     def test_ask_returns_the_answer_object(self) -> None:
         with patch.object(rag, "complete", scripted(completion())):
@@ -438,6 +453,13 @@ class ContractDriftTest(unittest.TestCase):
         for name in (*sample, *sample["retrieval"]):
             with self.subTest(field=name):
                 self.assertRegex(self.SPEC, rf"(?m)^\s+{name}:\s*$", f"поля {name} нет в openapi.yaml")
+
+    def test_course_map_fields_are_described_in_the_contract(self) -> None:
+        for name in ("built_at", "nodes", "edges", "week", "number", "topics", "depends_on", "from", "to"):
+            with self.subTest(field=name):
+                self.assertRegex(self.SPEC, rf"(?m)^\s+{name}:\s*$", f"поля {name} нет в openapi.yaml")
+        self.assertIn("CourseMap:", self.SPEC)
+        self.assertIn("/api/course-map:", self.SPEC)
 
     def test_enum_values_match_the_contract(self) -> None:
         self.assertIn("enum: [rules, local, cloud, cache]", self.SPEC)

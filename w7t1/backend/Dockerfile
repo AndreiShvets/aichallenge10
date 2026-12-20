@@ -7,6 +7,7 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     INDEX_DIR=/app/data \
     OPENAPI_FILE=/app/contract/openapi.yaml \
+    MAP_FILE=/app/data/course_map.json \
     OLLAMA_URL=http://ollama:11434 \
     HOST=0.0.0.0 \
     PORT=8080
@@ -18,6 +19,8 @@ COPY w7t1/backend/*.py ./
 COPY w7t1/backend/certs certs
 COPY w7t1/openapi/openapi.yaml contract/openapi.yaml
 COPY w7t1/index/index_structure.json data/index_structure.json
+# Карта курса (w7t5): собирается заранее w7t5/build_map.py и меняется только вместе с README заданий.
+COPY w7t5/course_map.json data/course_map.json
 # Ставки тарифа — для стоимости обращений к моделям в метриках (тот же файл, что в корне репозитория).
 COPY ai_models_prices.json data/prices.json
 
