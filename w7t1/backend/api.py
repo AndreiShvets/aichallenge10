@@ -153,9 +153,8 @@ def make_handler(route: Route) -> type[BaseHTTPRequestHandler]:
                     if conversation is not None and not isinstance(conversation, str):
                         raise ApiError(400, "conversation_id должен быть строкой")
                     result = route.agent.chat(self._client_id(), message, conversation)
-                    cached = result.pop("_cached", False)
-                    answered_by = "agent:cache" if cached else f"agent:{result['status']}"
-                    self._json(200, result, {"X-Cache": "hit" if cached else "miss"})
+                    answered_by = f"agent:{result['answered_by']}:{result['status']}"
+                    self._json(200, result, {"X-Cache": "hit" if result["answered_by"] == "cache" else "miss"})
                 elif self.path == "/api/chat/confirm":
                     self._check_limits(device=True)
                     payload = self._body()

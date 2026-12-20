@@ -440,7 +440,8 @@ class ContractDriftTest(unittest.TestCase):
                 self.assertRegex(self.SPEC, rf"(?m)^\s+{name}:\s*$", f"поля {name} нет в openapi.yaml")
 
     def test_enum_values_match_the_contract(self) -> None:
-        self.assertIn("enum: [rules, local, cloud]", self.SPEC)
+        self.assertIn("enum: [rules, local, cloud, cache]", self.SPEC)
+        self.assertIn("enum: [model, rule, cache]", self.SPEC)
         self.assertIn("enum: [vector+bm25, bm25]", self.SPEC)
         self.assertEqual(api.MIN_QUESTION, 3)
         self.assertEqual(api.MAX_QUESTION, 1000)

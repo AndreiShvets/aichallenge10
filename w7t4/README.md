@@ -21,7 +21,8 @@
 | Повтор мимолётных ошибок | `resilience.retry_transient` | 5xx, 429, обрыв связи, таймаут — до двух повторов с паузой; 400/403/422 не повторяются |
 | Таймауты | `LOCAL_TIMEOUT=150`, `AGENT_STEP_TIMEOUT=30`, `TURN_DEADLINE=50` | Один ответ локальной модели, один шаг агента, вся реплика. Сокетный таймаут здесь не помогает: поток может идти минутами, поэтому лимит общий и держится в коде клиента (`_bounded` для SSE GigaChat, `_lines` для Ollama, `TimeoutError` чтения тела в `_request`) |
 | Честный ответ при отказе посреди цикла | `agent._run` | Первый шаг не состоялся → `503` с пояснением. Модель отказала после вызовов инструментов → «Модель перестала отвечать (…). Успел сделать: search_course → ok; …». Дедлайн реплики → «Не успел закончить: превышено время на реплику. Успел сделать: …» |
-| Контракт | `openapi/openapi.yaml` 0.3.0 | Ответы `429` у `/api/ask`, `/api/chat`, `/api/chat/confirm`; клиенты веб и Android генерируются из контракта при сборке |
+| Контракт | `openapi/openapi.yaml` 0.4.0 | Ответы `429` у `/api/ask`, `/api/chat`, `/api/chat/confirm`; `answered_by` у ответа чата (`model` / `rule` / `cache`) и `cache` у `/api/ask`; клиенты веб и Android генерируются из контракта при сборке |
+| Признак происхождения в интерфейсе | `web/src/components/ChatThread.tsx` | Под каждым ответом значок: имя модели («GigaChat»), зелёный «⚡ из кэша» или синий «правило · без модели», рядом время и число шагов — экономия видна пользователю, а не только в метриках |
 
 Метрики (w7t3) дополнены: `cache_lookups_total{kind,result}`, `requests_rejected_total{reason=device\|budget\|busy}`,
 `llm_requests_total{outcome=…\|busy}`, `agent_retries_total{kind=transient\|turn_deadline\|model_failed_midway\|…}`,
@@ -95,7 +96,7 @@ GigaChat отвечает за 2–20 с. Поэтому «после» почт
 ```bash
 python3 -m unittest discover -s w7t1/backend/tests          # 109 тестов, включая cache/limits/gate/retry/таймаут/429
 /tmp/pyflakes-venv/bin/pyflakes w7t1/backend/*.py w7t1/backend/tests/*.py w7t4/load_test.py
-cd w7t1/apps/web && npm run contract -- http://127.0.0.1:8081   # 28 проверок контракта 0.3.0
+cd w7t1/apps/web && npm run contract -- http://127.0.0.1:8081   # 28 проверок контракта 0.4.0
 python3 w7t4/load_test.py --base http://127.0.0.1:8081 --parallel 3 --repeat 2 --label stub  # на заглушке
 ```
 

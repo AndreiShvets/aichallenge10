@@ -12,6 +12,7 @@ export type ChatEntry = {
   resolved?: boolean; // по заявке уже принято решение — кнопки скрыты
   model?: string;
   tookMs?: number;
+  answeredBy?: 'model' | 'rule' | 'cache'; // кто ответил: модель, правило без модели или кэш
 };
 
 type Props = {
@@ -25,6 +26,26 @@ type Props = {
 
 function showArguments(args: string): string {
   return args.length > 90 ? `${args.slice(0, 87)}…` : args;
+}
+
+const ORIGIN_HINTS = {
+  cache: 'Повторный вопрос: ответ взят из кэша, модель не вызывалась',
+  rule: 'Короткая реплика — отвечает код, модель не вызывалась',
+} as const;
+
+/** Явный признак происхождения ответа: «из кэша», «правило · без модели» или имя модели. */
+function OriginBadge({ answeredBy, model }: { answeredBy?: ChatEntry['answeredBy']; model?: string }) {
+  if (!answeredBy) {
+    return null;
+  }
+  if (answeredBy === 'model') {
+    return <span className="badge badge--model">{model || 'модель'}</span>;
+  }
+  return (
+    <span className={`badge badge--${answeredBy}`} title={ORIGIN_HINTS[answeredBy]}>
+      {answeredBy === 'cache' ? '⚡ из кэша' : 'правило · без модели'}
+    </span>
+  );
 }
 
 export function ChatThread({ entries, asked, busy, examples, onExample, onDecide }: Props) {
@@ -95,10 +116,11 @@ export function ChatThread({ entries, asked, busy, examples, onExample, onDecide
             </details>
           )}
 
-          {entry.model && (
+          {(entry.model || entry.answeredBy) && (
             <p className="msg__meta muted">
-              {entry.model} · {(entry.tookMs ?? 0) / 1000} с
-              {entry.toolLog ? ` · шагов: ${entry.toolLog.length}` : ''}
+              <OriginBadge answeredBy={entry.answeredBy} model={entry.model} />
+              {' '}{((entry.tookMs ?? 0) / 1000).toFixed(1).replace('.', ',')} с
+              {entry.toolLog && entry.toolLog.length > 0 ? ` · шагов: ${entry.toolLog.length}` : ''}
             </p>
           )}
         </article>

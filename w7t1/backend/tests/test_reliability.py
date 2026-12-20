@@ -169,10 +169,10 @@ class AgentReliabilityTest(unittest.TestCase):
         agent = make_agent(model, cache=AnswerCache(10, 60))
         first = agent.chat(DEVICE, "Какие задания в неделе 4?")
         self.assertEqual(first["status"], "answer")
-        self.assertNotIn("_cached", first)
+        self.assertEqual((first["answered_by"], first["model"]), ("model", "scripted"))
         self.assertEqual(len(model.seen), 2)
         again = agent.chat("device-b", "какие задания в неделе 4")
-        self.assertTrue(again["_cached"])
+        self.assertEqual((again["answered_by"], again["model"], again["took_ms"] < 50), ("cache", "", True))
         self.assertEqual(again["reply"], first["reply"])
         self.assertEqual(len(model.seen), 2)  # модель не вызывалась
         self.assertIsNotNone(again["conversation_id"])  # диалог заведён — продолжение будет с историей
@@ -182,7 +182,7 @@ class AgentReliabilityTest(unittest.TestCase):
         agent = make_agent(model, cache=AnswerCache(10, 60))
         asked = agent.chat(DEVICE, "Сохрани заметку с портом трекера")
         self.assertEqual(asked["status"], "confirm")
-        self.assertNotIn("_cached", agent.chat("device-b", "Сохрани заметку с портом трекера"))
+        self.assertEqual(agent.chat("device-b", "Сохрани заметку с портом трекера")["answered_by"], "model")
 
     def test_model_failure_midway_returns_what_was_done(self) -> None:
         agent = make_agent(Scripted(call("list_tasks", week=4), LlmError("облако молчит")))

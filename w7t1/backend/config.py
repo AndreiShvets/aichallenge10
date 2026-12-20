@@ -14,7 +14,7 @@ from pathlib import Path
 BACKEND_DIR = Path(__file__).resolve().parent
 SERVICE_DIR = BACKEND_DIR.parent
 REPO_ROOT = SERVICE_DIR.parent
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 LOCAL_MODEL = "qwen2.5:7b"
 CLOUD_MODEL = "GigaChat"
 EMBED_MODEL = "nomic-embed-text"

@@ -230,7 +230,7 @@ class Agent:
                 with conversation.lock:
                     conversation.messages.append({"role": "user", "content": text})
                     conversation.messages.append({"role": "assistant", "content": greeting})
-                    return self._response(conversation, "answer", greeting, [], [], time.monotonic(), 0)
+                    return self._response(conversation, "answer", greeting, [], [], time.monotonic(), 0, answered_by="rule")
             cached = self._cached_turn(client_id, text) if self.cache is not None and not WRITE_INTENT.search(text) else None
             if cached is not None:
                 return cached
@@ -253,9 +253,8 @@ class Agent:
         with conversation.lock:
             conversation.messages.append({"role": "user", "content": text})
             conversation.messages.append({"role": "assistant", "content": hit["reply"]})
-            result = self._response(conversation, "answer", hit["reply"], hit["sources"], hit["tool_log"], time.monotonic(), 0)
-        result["_cached"] = True
-        return result
+            return self._response(conversation, "answer", hit["reply"], hit["sources"], hit["tool_log"],
+                                  time.monotonic(), 0, answered_by="cache")
 
     def confirm(self, client_id: str, conversation_id: str, pending_id: str, accept: bool) -> dict[str, Any]:
         """Ответ на заявку: «да» выполняет инструмент и продолжает диалог, «нет» сообщает модели об отказе."""
@@ -481,11 +480,13 @@ class Agent:
 
     def _response(self, conversation: Conversation, status: str, reply: str, sources: list[dict[str, str]],
                   log: list[dict[str, Any]], started: float, steps: int,
-                  pending: PendingAction | None = None) -> dict[str, Any]:
+                  pending: PendingAction | None = None, answered_by: str = "model") -> dict[str, Any]:
+        """answered_by: model — выбирала модель, rule — ответ кодом без модели, cache — повтор из кэша."""
         conversation.updated = time.monotonic()
         response: dict[str, Any] = {
             "conversation_id": conversation.id, "status": status, "reply": reply,
-            "sources": _unique(sources), "tool_log": log, "model": self.model.model,
+            "sources": _unique(sources), "tool_log": log,
+            "answered_by": answered_by, "model": self.model.model if answered_by == "model" else "",
             "took_ms": int((time.monotonic() - started) * 1000), "steps": steps,
         }
         if pending is not None:

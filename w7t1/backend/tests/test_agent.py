@@ -314,7 +314,7 @@ class AgentLoopTest(unittest.TestCase):
         agent = make_agent(model)
         for text in ("Спасибо!", "привет", "Ок"):
             result = agent.chat(DEVICE, text)
-            self.assertEqual(result["status"], "answer")
+            self.assertEqual((result["status"], result["answered_by"], result["model"]), ("answer", "rule", ""))
             self.assertIn("Пожалуйста" if text.startswith("Спас") else ("Привет" if text == "привет" else "Хорошо"),
                           result["reply"])
         self.assertEqual(len(model.seen), 0)

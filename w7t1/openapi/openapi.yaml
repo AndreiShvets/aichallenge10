@@ -2,7 +2,7 @@ openapi: 3.1.0
 
 info:
   title: Ассистент по курсу
-  version: 0.3.0
+  version: 0.4.0
   description: >
     Отвечает на вопросы по документации курса: ищет нужные фрагменты в индексе,
     сначала отвечает локальной моделью, проверяет ответ и при провале проверки
@@ -267,7 +267,7 @@ components:
     ChatResponse:
       type: object
       additionalProperties: false
-      required: [conversation_id, status, reply, sources, tool_log, model, took_ms, steps]
+      required: [conversation_id, status, reply, sources, tool_log, answered_by, model, took_ms, steps]
       properties:
         conversation_id:
           type: string
@@ -293,9 +293,15 @@ components:
             $ref: "#/components/schemas/ToolCall"
         pending:
           $ref: "#/components/schemas/PendingAction"
+        answered_by:
+          type: string
+          enum: [model, rule, cache]
+          description: >
+            Кто ответил: model — модель выбирала инструменты; rule — короткая реплика («спасибо»), ответ кодом
+            без модели; cache — повторный вопрос курса из кэша ответов, модель не вызывалась
         model:
           type: string
-          description: Модель, которая выбирала инструменты
+          description: Модель, которая выбирала инструменты; пусто при answered_by = rule или cache
         took_ms:
           type: integer
           description: Время обработки реплики, миллисекунды
@@ -488,11 +494,11 @@ components:
           description: Цитаты, на которых основан ответ; пусто при found=false
         answered_by:
           type: string
-          enum: [rules, local, cloud]
+          enum: [rules, local, cloud, cache]
           description: >
             Кто ответил: rules — код без модели (в документах курса ничего не найдено),
             local — локальная модель на сервере, cloud — облако, если локальный ответ
-            не прошёл проверку
+            не прошёл проверку, cache — повторный вопрос из кэша ответов (модель не вызывалась)
         model:
           type: string
           description: Имя модели, которая ответила; пусто для rules

@@ -181,6 +181,29 @@ body {
   font-size: 0.8rem;
 }
 
+/* Откуда ответ: модель, правило без модели или кэш */
+.badge {
+  display: inline-block;
+  padding: 1px 9px;
+  border-radius: 999px;
+  font-size: 0.9em;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.badge--cache {
+  border-color: #a7f3d0;
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.badge--rule {
+  border-color: #c7d2fe;
+  background: #eef2ff;
+  color: #3730a3;
+}
+
 /* Журнал вызовов инструментов */
 .tools {
   list-style: none;

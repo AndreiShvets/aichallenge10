@@ -62,6 +62,7 @@ export default function App() {
     push({
       role: 'assistant', text: response.reply, status: response.status, toolLog: response.tool_log,
       sources: response.sources, pending: response.pending, model: response.model, tookMs: response.took_ms,
+      answeredBy: response.answered_by,
     });
     if (response.tool_log.some((item) => item.outcome === 'ok' && MUTATING.has(item.tool))) {
       refreshNotes();
