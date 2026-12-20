@@ -13,6 +13,8 @@ on:
     paths: &paths
       - "w7t1/**"
       - "w5t1/index/**"
+      # Карта курса (w7t5) уезжает в образ бэкенда — её пересборка тоже повод выложить сервис.
+      - "w7t5/course_map.json"
       - ".github/workflows/w7t1-*.yml"
       - ".dockerignore"
   pull_request:

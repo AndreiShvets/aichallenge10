@@ -6,6 +6,8 @@
 !w7t1/openapi/**
 !w7t1/deploy/**
 !w7t1/index/index_structure.json
+# Карта курса (w7t5) копируется в образ бэкенда — без этого COPY в Dockerfile падает на сборке.
+!w7t5/course_map.json
 !ai_models_prices.json
 # Сборка веба создаётся перед сборкой образа (npm run build).
 !w7t1/apps/web/dist
