@@ -339,7 +339,7 @@ def build_assistant(settings: Settings) -> Assistant:
     chunks = load_chunks(STRATEGY, settings.index_dir)
     if not chunks:
         raise ServiceError(f"Индекс {settings.index_dir} пуст: сервису нечего искать.")
-    ollama = OllamaClient(settings.ollama_url)
+    ollama = OllamaClient(settings.ollama_url, float(settings.local_timeout))
     embedder = make_embedder(None if settings.stub else ollama, settings.embed_model, settings.stub,
                              len(chunks[0].vector))
     if settings.stub:

@@ -38,10 +38,12 @@ class OllamaClient:
     supports_functions = True
     tool_style = "openai"
 
-    def __init__(self, url: str = DEFAULT_URL) -> None:
+    def __init__(self, url: str = DEFAULT_URL, timeout: float = READ_TIMEOUT) -> None:
         parts = urlsplit(url)
         self.host = parts.hostname or "127.0.0.1"
         self.port = parts.port or 11434
+        # Зависший запрос не должен держать пользователя 10 минут: лимит задаёт LOCAL_TIMEOUT (w6: холодный ответ ~70–95 с).
+        self.timeout = timeout
         self.endpoint = f"{self.host}:{self.port}"
 
     def list_models(self) -> list[str]:
@@ -176,7 +178,7 @@ class OllamaClient:
     def _open(
         self, method: str, path: str, body: dict[str, Any] | None, token: CancelToken
     ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
-        conn = http.client.HTTPConnection(self.host, self.port, timeout=READ_TIMEOUT)
+        conn = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
         try:
             conn.connect()
             if not token.attach(conn):

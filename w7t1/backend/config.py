@@ -100,6 +100,7 @@ class Settings:
     ollama_queue_wait: int = 3  # локальная модель одна и медленная: ждать её дольше — значит просто отложить ответ облака
     agent_step_timeout: int = 30
     turn_deadline: int = 50
+    local_timeout: int = 150  # LOCAL_TIMEOUT — лимит одного обращения к локальной модели, секунды
 
 
 def load_settings() -> Settings:
@@ -156,6 +157,7 @@ def load_settings() -> Settings:
         index_dir=Path(os.environ.get("INDEX_DIR") or SERVICE_DIR / "index"),
         openapi_file=Path(os.environ.get("OPENAPI_FILE") or SERVICE_DIR / "openapi" / "openapi.yaml"),
         num_ctx=integer("NUM_CTX", 4096),
+        local_timeout=integer("LOCAL_TIMEOUT", 150),
         budget=None if budget == "full" else int(budget),
         max_tokens=integer("MAX_TOKENS", 700),
         retries=integer("RETRIES", 2),
