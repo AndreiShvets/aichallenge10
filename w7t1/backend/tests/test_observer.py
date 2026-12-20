@@ -109,6 +109,11 @@ class ObserverTest(unittest.TestCase):
         self.assertEqual((data["http"]["p95_seconds"], data["models"]["p95_seconds"]), (0.0, 0.0))
         self.assertNotIn("NaN", json.dumps(data))
 
+    def test_small_counts_are_not_rounded_to_zero(self) -> None:
+        from observer import _count
+
+        self.assertEqual((_count(0.0), _count(0.4), _count(1), _count(90.7)), (0, 1, 1, 91))
+
     def test_report_is_numbers_only_and_compares_with_previous(self) -> None:
         data = snapshot(self.prom, "24h")
         text = format_report(data, "20.12.2026 20:00 МСК", previous={"http": {"total": 80}, "models": {

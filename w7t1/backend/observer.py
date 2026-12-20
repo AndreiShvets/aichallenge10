@@ -69,8 +69,12 @@ def _round(value: float, digits: int = 2) -> float:
 
 
 def _count(value: float) -> int:
-    """Счётчик за период: increase() экстраполирует и отдаёт дроби, а запросы и токены целые."""
-    return int(round(_round(value)))
+    """Счётчик за период: increase() экстраполирует и отдаёт дроби, а запросы и токены целые.
+
+    Маленькие значения не округляются до нуля: один вызов за сутки — это 1, а не 0.
+    """
+    value = _round(value)
+    return 0 if value <= 0 else max(1, round(value))
 
 
 def snapshot(prom: Prometheus, period: str) -> dict[str, Any]:
