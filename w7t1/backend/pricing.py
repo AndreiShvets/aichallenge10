@@ -11,7 +11,8 @@ from functools import lru_cache
 from pathlib import Path
 
 IMAGE_FILE = Path(__file__).resolve().parent / "data" / "prices.json"  # в образе
-REPO_FILE = Path(__file__).resolve().parents[2] / "ai_models_prices.json"  # локально, корень репозитория
+# parent, а не parents[2]: в образе файл лежит в /app и двух уровней до корня просто нет.
+REPO_FILE = Path(__file__).resolve().parent.parent.parent / "ai_models_prices.json"  # локально, корень репозитория
 
 
 @lru_cache(maxsize=1)

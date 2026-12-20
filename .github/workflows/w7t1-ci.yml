@@ -187,6 +187,13 @@ jobs:
           cache-from: type=gha,scope=backend
           cache-to: type=gha,mode=max,scope=backend
 
+      # Импорт модулей в собранном образе: ловит ошибки путей и импорта, которых не видно в тестах
+      # (w7t3: parents[2] из /app уронил бэкенд на сервере в цикл перезапуска, а веб за ним).
+      - name: Backend image smoke — импорт модулей в образе
+        run: |
+          docker run --rm --entrypoint python3 ${{ steps.meta.outputs.backend_image }} \
+            -c "import app, agent, api, assistant, llm, metrics, observer, pricing, scheduler, mailer, tools; print('импорт в образе: ок')"
+
       - uses: docker/build-push-action@v6
         with:
           context: .
