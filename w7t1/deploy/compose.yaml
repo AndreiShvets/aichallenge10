@@ -51,6 +51,8 @@ services:
       # Заметки устройств — единственные данные, которые сервис меняет: им нужен постоянный том,
       # корень образа доступен только для чтения.
       NOTES_FILE: /data/notes.json
+      # Агент-наблюдатель читает агрегаты из Prometheus по внутренней сети.
+      PROMETHEUS_URL: http://prometheus:9090
     volumes:
       - notes:/data
     depends_on:
@@ -64,6 +66,40 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+
+  grafana:
+    image: grafana/grafana:12.0.2
+    environment:
+      # Grafana живёт под /grafana/ за Caddy: префикс сохраняется, адрес строится из заголовка Host.
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://157.22.189.108/grafana/}
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?задайте GRAFANA_PASSWORD в .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_ENABLED: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana:/var/lib/grafana
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
   web:
     image: ${WEB_IMAGE:-ghcr.io/andreishvets/aichallenge10-w7t1-web:latest}
     ports:
@@ -71,8 +107,12 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+      grafana:
+        condition: service_started
     restart: unless-stopped
 
 volumes:
   ollama:
   notes:
+  prometheus:
+  grafana:

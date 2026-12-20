@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from notes import MAX_TAGS, MAX_TAG, MAX_TEXT, MAX_TITLE, NoteError, NoteStore
+from prometheus import Prometheus, PrometheusError
 from retrieval import Chunk
 
 FRAGMENTS_RETURNED = 4
@@ -45,12 +46,13 @@ class ToolResult:
 
 @dataclass(frozen=True)
 class ToolContext:
-    """Что исполнителям нужно от сервиса: устройство, его заметки, документы курса и поиск."""
+    """Что исполнителям нужно от сервиса: устройство, его заметки, документы курса, поиск и мониторинг."""
 
     client_id: str
     notes: NoteStore
     course: Course
     retrieve: Callable[[str], list[Chunk]]
+    prometheus: Prometheus | None = None  # None — мониторинг не настроен: инструменты наблюдателя честно скажут об этом
 
 
 def _task_key(task: str) -> tuple[int, int]:
@@ -381,5 +383,8 @@ class ToolRegistry:
             return ToolResult(False, str(exc), {"error": str(exc), **({"hint": exc.hint} if exc.hint else {})})
         except NoteError as exc:
             return ToolResult(False, str(exc), {"error": str(exc)})
+        except PrometheusError as exc:
+            return ToolResult(False, str(exc), {"error": str(exc),
+                                               "hint": "мониторинг недоступен: скажи об этом пользователю и не выдумывай цифры"})
         except OSError as exc:
             return ToolResult(False, f"хранилище заметок недоступно: {exc}", {"error": "Хранилище заметок недоступно"})

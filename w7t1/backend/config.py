@@ -68,6 +68,23 @@ class Settings:
     notes_file: Path = SERVICE_DIR / "data" / "notes.json"
     agent_steps: int = 6
     agent_model: str = ""  # пусто — агент на той же облачной модели, что и /api/ask
+    # Наблюдатель (w7t3): агрегаты из Prometheus, ежедневная сводка и предупреждения по почте.
+    prometheus_url: str = "http://127.0.0.1:9090"
+    report_time: str = "20:00"  # локальное время сводки, ЧЧ:ММ
+    report_tz_offset: int = 3  # часы относительно UTC: Москва
+    alert_check_minutes: int = 5
+    alert_error_ratio: float = 0.1  # доля 5xx за 10 минут, с которой поднимается предупреждение
+    token_budget_hour: int = 0  # 0 — без лимита; иначе предупреждение при превышении за час
+    balance_min_tokens: int = 0  # 0 — без порога; иначе предупреждение, когда остаток пакета ниже
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_security: str = "starttls"  # starttls | ssl | none
+    smtp_user: str = ""
+    smtp_password: str = ""
+    mail_from: str = ""
+    mail_to: str = ""
+    scheduler: bool = True  # SCHEDULER=off — наблюдатель без расписания (тесты, локальный запуск)
+    report_on_start: bool = False  # REPORT_ON_START=1 — сводка сразу после старта, для проверки доставки
 
 
 def load_settings() -> Settings:
@@ -84,6 +101,28 @@ def load_settings() -> Settings:
         if not raw.isascii() or not raw.isdecimal() or int(raw) < 1:
             raise ServiceError(f"{name} должен быть положительным целым числом, получено «{raw}».")
         return int(raw)
+
+    def whole(name: str, default: int) -> int:
+        """Целое от 0: у порогов 0 означает «выключено»."""
+        raw = os.environ.get(name)
+        if raw is None or raw == "":
+            return default
+        if not raw.isascii() or not raw.isdecimal():
+            raise ServiceError(f"{name} должен быть целым числом от 0, получено «{raw}».")
+        return int(raw)
+
+    def ratio(name: str, default: float) -> float:
+        """Доля от 0 до 1."""
+        raw = os.environ.get(name)
+        if raw is None or raw == "":
+            return default
+        try:
+            value = float(raw.replace(",", "."))
+        except ValueError as exc:
+            raise ServiceError(f"{name}: число от 0 до 1, получено «{raw}».") from exc
+        if not 0 <= value <= 1:
+            raise ServiceError(f"{name}: число от 0 до 1, получено «{raw}».")
+        return value
 
     # 800 токенов ≈ 2160 символов — около трёх фрагментов целиком вместо двух с половиной при 500
     # (конфигурация w6t4): таблицы в третьем-четвёртом фрагменте оставались за границей.
@@ -109,4 +148,20 @@ def load_settings() -> Settings:
         notes_file=Path(os.environ.get("NOTES_FILE") or SERVICE_DIR / "data" / "notes.json"),
         agent_steps=integer("AGENT_STEPS", 6),
         agent_model=os.environ.get("AGENT_MODEL", "").strip(),
+        prometheus_url=os.environ.get("PROMETHEUS_URL", "http://127.0.0.1:9090").strip(),
+        report_time=os.environ.get("REPORT_TIME", "20:00").strip(),
+        report_tz_offset=integer("REPORT_TZ_OFFSET", 3),
+        alert_check_minutes=integer("ALERT_CHECK_MINUTES", 5),
+        alert_error_ratio=ratio("ALERT_ERROR_RATIO", 0.1),
+        token_budget_hour=whole("TOKEN_BUDGET_HOUR", 0),
+        balance_min_tokens=whole("BALANCE_MIN_TOKENS", 0),
+        smtp_host=os.environ.get("SMTP_HOST", "").strip(),
+        smtp_port=integer("SMTP_PORT", 587),
+        smtp_security=os.environ.get("SMTP_SECURITY", "starttls").strip().lower(),
+        smtp_user=os.environ.get("SMTP_USER", "").strip(),
+        smtp_password=os.environ.get("SMTP_PASSWORD", "").strip(),
+        mail_from=os.environ.get("MAIL_FROM", "").strip(),
+        mail_to=os.environ.get("MAIL_TO", "").strip(),
+        scheduler=os.environ.get("SCHEDULER", "on").strip().lower() != "off",
+        report_on_start=os.environ.get("REPORT_ON_START", "").strip().lower() in ("1", "true", "yes", "on"),
     )

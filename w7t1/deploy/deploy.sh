@@ -18,7 +18,7 @@ WEB_IMAGE="${WEB_IMAGE:-ghcr.io/andreishvets/aichallenge10-w7t1-web:latest}"
 export BACKEND_IMAGE WEB_IMAGE
 
 echo "==> Образы: $BACKEND_IMAGE, $WEB_IMAGE"
-docker compose pull --quiet backend web ollama
+docker compose pull --quiet backend web ollama prometheus grafana
 
 echo "==> Перезапуск стека"
 docker compose up -d --remove-orphans

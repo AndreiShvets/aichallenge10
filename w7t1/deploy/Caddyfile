@@ -23,6 +23,11 @@
 		}
 	}
 
+	# Grafana под префиксом /grafana/ (serve_from_sub_path): префикс не срезается, Grafana ждёт его в путях.
+	redir /grafana /grafana/ 308
+	handle /grafana/* {
+		reverse_proxy grafana:3000
+	}
 	handle {
 		try_files {path} /index.html
 		file_server

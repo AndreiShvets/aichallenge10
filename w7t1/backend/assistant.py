@@ -25,6 +25,7 @@ from typing import Any
 
 from gigachat_client import GigaChatClient, default_ca_cert_files
 from llm import Backend, LlmError
+from metrics import METRICS
 from ollama_client import OllamaClient, OllamaError
 from config import VERSION, ServiceError, Settings
 from rag import RagAnswer, ask, fit_context
@@ -305,6 +306,8 @@ class Assistant:
         else:
             cloud = self._cloud_component(cloud_model)
         ok = chunks_ok and local["ok"] and embedder["ok"]
+        for component, state in (("index", chunks_ok), ("local", local["ok"]), ("embedder", embedder["ok"]), ("cloud", cloud["ok"])):
+            METRICS.component(component, bool(state))
         return {"status": "ok" if ok else "degraded", "version": VERSION, "index": {"chunks": len(self.chunks)},
                 "local": local, "cloud": cloud, "embedder": embedder}
 

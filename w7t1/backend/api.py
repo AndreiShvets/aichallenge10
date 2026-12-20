@@ -26,6 +26,7 @@ from assistant import Assistant
 from config import Settings
 from gigachat_client import GigaChatError
 from llm import LlmError
+from metrics import METRICS
 from notes import NoteStore
 from ollama_client import OllamaError
 
@@ -60,6 +61,9 @@ class Route:
 
 
 def make_handler(route: Route) -> type[BaseHTTPRequestHandler]:
+    # Метки пути для метрик: неизвестные пути схлопываются в other, чтобы число серий не росло от сканеров.
+    known_paths = {"/api/health", "/api/tools", "/api/notes", "/api/openapi.yaml", "/api/ask", "/api/chat", "/api/chat/confirm"}
+
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         server_version = "CourseAssistant"
@@ -68,10 +72,28 @@ def make_handler(route: Route) -> type[BaseHTTPRequestHandler]:
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 — сигнатура базового класса
             """Стандартный журнал доступа заменён своим, без строки запроса."""
 
+        def _mark(self) -> None:
+            """Начало запроса: путь становится меткой обращений к моделям в этом потоке."""
+            self._started = time.monotonic()
+            self._recorded = False
+            METRICS.current_path = self.path.split("?", 1)[0]
+
+        def _record(self, status: int) -> None:
+            if self._recorded:
+                return
+            self._recorded = True
+            path = self.path.split("?", 1)[0]
+            if path != "/metrics":
+                METRICS.http(path if path in known_paths else "other", self.command or "", status, time.monotonic() - self._started)
+
         def do_GET(self) -> None:
             started = time.monotonic()
+            self._mark()
             try:
-                if self.path == "/api/health":
+                if self.path == "/metrics":
+                    # Только для Prometheus во внутренней сети: Caddy сюда не проксирует.
+                    self._send(200, METRICS.render().encode("utf-8"), "text/plain; version=0.0.4; charset=utf-8")
+                elif self.path == "/api/health":
                     self._json(200, route.assistant.health())
                 elif self.path == "/api/tools":
                     self._json(200, {"tools": route.agent.registry.describe()})
@@ -94,6 +116,7 @@ def make_handler(route: Route) -> type[BaseHTTPRequestHandler]:
 
         def do_POST(self) -> None:
             started = time.monotonic()
+            self._mark()
             answered_by = ""
             try:
                 if self.path == "/api/ask":
@@ -197,6 +220,7 @@ def make_handler(route: Route) -> type[BaseHTTPRequestHandler]:
                        "application/json; charset=utf-8")
 
         def _send(self, status: int, body: bytes, content_type: str) -> None:
+            self._record(status)
             self.status_sent = status
             self.send_response(status)
             self.send_header("Content-Type", content_type)

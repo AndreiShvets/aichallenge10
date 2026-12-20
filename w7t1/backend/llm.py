@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from gigachat_client import GigaChatClient, GigaChatError
+from metrics import METRICS
 from ollama_client import OllamaClient, OllamaError
 
 FIRST_FRAGMENT = re.compile(r"\[1\] Источник: [^\n]*\n([^\n]*)")
@@ -77,13 +78,23 @@ class Completion:
 def complete(backend: Backend, prompt: str, schema: dict[str, Any] | None) -> Completion:
     """Один запрос. schema — JSON Schema или None (свободный текст)."""
     started = time.monotonic()
-    if backend.provider == "ollama":
-        return _complete_ollama(backend, prompt, schema, started)
-    if backend.provider == "gigachat":
-        return _complete_gigachat(backend, prompt, schema, started)
-    if backend.provider == "stub":
-        return _complete_stub(prompt, started)
-    raise LlmError(f"Неизвестный провайдер: {backend.provider}")
+    try:
+        if backend.provider == "ollama":
+            result = _complete_ollama(backend, prompt, schema, started)
+        elif backend.provider == "gigachat":
+            result = _complete_gigachat(backend, prompt, schema, started)
+        elif backend.provider == "stub":
+            return _complete_stub(prompt, started)
+        else:
+            raise LlmError(f"Неизвестный провайдер: {backend.provider}")
+    except LlmError:
+        if backend.provider != "stub":
+            METRICS.record_model(backend.provider, backend.model, None, time.monotonic() - started, "error")
+        raise
+    METRICS.record_model(backend.provider, backend.model,
+                         {"prompt_tokens": result.prompt_tokens, "completion_tokens": result.completion_tokens,
+                          "cached_prompt_tokens": result.cached_prompt_tokens}, result.seconds, "ok")
+    return result
 
 
 def _complete_ollama(backend: Backend, prompt: str, schema: dict[str, Any] | None,

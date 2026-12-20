@@ -6,6 +6,7 @@
 !w7t1/openapi/**
 !w7t1/deploy/**
 !w7t1/index/index_structure.json
+!ai_models_prices.json
 # Сборка веба создаётся перед сборкой образа (npm run build).
 !w7t1/apps/web/dist
 !w7t1/apps/web/dist/**

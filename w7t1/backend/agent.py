@@ -23,7 +23,10 @@ from gigachat_client import GigaChatError
 from assistant import Assistant
 from config import Settings
 from llm import Backend, LlmError
+from metrics import METRICS
 from notes import NoteStore
+from observer import OBSERVER_TOOLS
+from prometheus import Prometheus
 from retrieval import Chunk
 from tools import ASK_USER, TOOLS, Course, ToolContext, ToolRegistry
 
@@ -50,7 +53,10 @@ SYSTEM_PROMPT = (
     "- Инструменты вызывай только механизмом функций: имя инструмента в тексте ответа — ошибка.\n"
     "- Если инструмент вернул ошибку, скажи о ней пользователю прямо и не выдавай результат, которого нет.\n"
     "- Один и тот же вызов не повторяй: результат будет тот же. Получил данные — делай следующий шаг или отвечай.\n"
-    "- Если пользователь просит несколько вещей, выполняй их по очереди."
+    "- Если пользователь просит несколько вещей, выполняй их по очереди.\n"
+    "- О состоянии сервиса — запросы, ошибки, нагрузка, расход, бюджет — отвечай только через service_summary, "
+    "error_rate, tool_usage, top_requests и budget_status: называй период и числа из результата. "
+    "Если мониторинг недоступен, так и скажи, не оценивая на глаз."
 )
 
 
@@ -79,14 +85,17 @@ class GigaChatModel:
         assert self.backend.gigachat is not None
         body = {"model": self.model, "messages": messages, "functions": functions,
                 "function_call": {"name": tool} if tool else "auto", "temperature": 0, "max_tokens": 800}
+        started = time.monotonic()
         try:
             token = self.backend.gigachat.get_access_token(True)
             data = self.backend.gigachat.chat_messages(token, body)
         except GigaChatError as exc:
+            METRICS.record_model("gigachat", self.model, None, time.monotonic() - started, "error")
             raise LlmError(f"облако не ответило: {exc}") from exc
         message = ((data.get("choices") or [{}])[0].get("message") or {})
         if not isinstance(message, dict):
             raise LlmError(f"неожиданный ответ облака: {str(data)[:200]}")
+        METRICS.record_model("gigachat", self.model, data.get("usage"), time.monotonic() - started, "ok")
         return message
 
 
@@ -182,13 +191,15 @@ class Agent:
     """Диалоги по устройствам: история в памяти с временем жизни, заметки — в хранилище."""
 
     def __init__(self, model: AgentModel, registry: ToolRegistry, notes: NoteStore, course: Course,
-                 retrieve: Callable[[str], list[Chunk]], max_steps: int = DEFAULT_MAX_STEPS) -> None:
+                 retrieve: Callable[[str], list[Chunk]], max_steps: int = DEFAULT_MAX_STEPS,
+                 prometheus: Prometheus | None = None) -> None:
         self.model = model
         self.registry = registry
         self.notes = notes
         self.course = course
         self.retrieve = retrieve
         self.max_steps = max_steps
+        self.prometheus = prometheus
         self._conversations: dict[str, Conversation] = {}
         self._lock = threading.Lock()
 
@@ -217,10 +228,12 @@ class Agent:
                 content = json.dumps(result.data, ensure_ascii=False)
                 log.append({"tool": pending.tool, "arguments": pending.to_dict()["arguments"],
                             "outcome": "ok" if result.ok else "error", "summary": result.summary})
+                METRICS.tool(pending.tool, "ok" if result.ok else "error")
             else:
                 content = _cancelled("Пользователь отменил операцию.")
                 log.append({"tool": pending.tool, "arguments": pending.to_dict()["arguments"], "outcome": "rejected",
                             "summary": "пользователь отказался"})
+                METRICS.tool(pending.tool, "rejected")
             # В истории уже стоит вызов функции без результата — теперь результат есть. Просьба о записи обработана:
             # ответ модели текстом («создал заметку…») не должен порождать вторую заявку.
             conversation.messages.append({"role": "function", "name": pending.tool, "content": content})
@@ -260,6 +273,7 @@ class Agent:
                 # Модель написала вызов текстом, но аргументы не разобрать: повторяем с замечанием в системном промпте.
                 # В истории замечание не остаётся.
                 steps += 1
+                METRICS.retry("text_call_nudge")
                 nudged = [{"role": "system", "content": system + "\n" + TEXT_CALL_NUDGE}, *messages[1:]]
                 call, reply = classified(self._parse(self.model.reply(nudged, self.registry.schemas())))
             if call is None:
@@ -282,12 +296,15 @@ class Agent:
                     # Невыполнимую заявку пользователь подтверждать не должен: ошибка сразу уходит модели.
                     self._record(conversation, call, name, {"error": problem})
                     log.append({"tool": name, "arguments": _shown(arguments), "outcome": "error", "summary": problem})
+                    METRICS.tool(name, "invalid")
+                    METRICS.retry("invalid_call")
                     continue
                 pending = PendingAction("p-" + uuid.uuid4().hex[:10], name, tool.confirmation(arguments) or name, arguments)
                 conversation.pending = pending
                 wrote = True
                 conversation.messages.append({"role": "assistant", "content": "", "function_call": call})
                 log.append({"tool": name, "arguments": _shown(arguments), "outcome": "pending", "summary": "ожидает подтверждения"})
+                METRICS.tool(name, "pending")
                 reply = f"Для «{pending.title}» нужно ваше подтверждение."
                 return self._response(conversation, "confirm", reply, sources, log, started, steps, pending)
             key = f"{name}:{_shown(arguments)}"
@@ -296,6 +313,7 @@ class Agent:
                 # Третий раз тот же вызов с той же ошибкой — это цикл, а не прогресс: честно останавливаемся.
                 log.append({"tool": name, "arguments": _shown(arguments), "outcome": "error",
                             "summary": "повтор вызова, который уже вернул ошибку"})
+                METRICS.retry("repeat")
                 forced = unfinished_write()
                 if forced is not None:
                     return forced
@@ -314,6 +332,7 @@ class Agent:
                     summary = f"повтор: {summary}"
                 done[key] = (result.summary, result.data)
             self._record(conversation, call, name, data)
+            METRICS.tool(name, "ok" if result.ok else "error")
             log.append({"tool": name, "arguments": _shown(arguments), "outcome": "ok" if result.ok else "error",
                         "summary": summary})
             sources.extend(result.sources)
@@ -350,6 +369,8 @@ class Agent:
         conversation.messages.append({"role": "assistant", "content": "", "function_call": call})
         log.append({"tool": tool.name, "arguments": _shown(arguments), "outcome": "pending",
                     "summary": "шаг записи: ожидает подтверждения"})
+        METRICS.retry("write_step")
+        METRICS.tool(tool.name, "pending")
         reply = f"Для «{pending.title}» нужно ваше подтверждение."
         return self._response(conversation, "confirm", reply, sources, log, started, steps + 1, pending)
 
@@ -387,7 +408,7 @@ class Agent:
         return response
 
     def _context(self, client_id: str) -> ToolContext:
-        return ToolContext(client_id, self.notes, self.course, self.retrieve)
+        return ToolContext(client_id, self.notes, self.course, self.retrieve, self.prometheus)
 
     def _close_pending(self, conversation: Conversation, message: str) -> None:
         """Заявка закрыта без выполнения; модель узнаёт об этом репликой диалога, а не результатом функции."""
@@ -532,5 +553,5 @@ def build_agent(settings: Settings, assistant: Assistant) -> Agent:
         model = NoCloudModel()
     else:
         model = GigaChatModel(assistant.cloud, settings.agent_model)
-    return Agent(model, ToolRegistry(TOOLS), NoteStore(settings.notes_file), Course(assistant.chunks),
-                 lambda question: assistant.retrieve(question).hits, settings.agent_steps)
+    return Agent(model, ToolRegistry(TOOLS + OBSERVER_TOOLS), NoteStore(settings.notes_file), Course(assistant.chunks),
+                 lambda question: assistant.retrieve(question).hits, settings.agent_steps, Prometheus(settings.prometheus_url))

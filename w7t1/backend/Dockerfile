@@ -18,6 +18,8 @@ COPY w7t1/backend/*.py ./
 COPY w7t1/backend/certs certs
 COPY w7t1/openapi/openapi.yaml contract/openapi.yaml
 COPY w7t1/index/index_structure.json data/index_structure.json
+# Ставки тарифа — для стоимости обращений к моделям в метриках (тот же файл, что в корне репозитория).
+COPY ai_models_prices.json data/prices.json
 
 RUN useradd --system --uid 10001 --no-create-home app \
     # /data — точка монтирования тома заметок: новый именованный том наследует владельца каталога из образа,

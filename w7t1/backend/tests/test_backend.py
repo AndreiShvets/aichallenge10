@@ -397,7 +397,7 @@ class ApiTest(unittest.TestCase):
         json_type = "application/json"
         device = {"Content-Type": json_type, "X-Client-Id": "test-device-001"}
         status, tools = self.call("GET", "/api/tools")
-        self.assertEqual((status, len(tools["tools"])), (200, 10))
+        self.assertEqual((status, len(tools["tools"])), (200, 15))  # 10 операций сервиса + 5 инструментов наблюдателя
         self.assertEqual(self.call("GET", "/api/notes")[0], 400)  # без заголовка устройства
         self.assertEqual(self.call("GET", "/api/notes", headers=device), (200, {"notes": [], "total": 0}))
 
