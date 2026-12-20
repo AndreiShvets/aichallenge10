@@ -89,10 +89,11 @@ def complete(backend: Backend, prompt: str, schema: dict[str, Any] | None) -> Co
         else:
             raise LlmError(f"Неизвестный провайдер: {backend.provider}")
     except BusyError:
-        # Отказ очереди — не ошибка модели: в метриках отдельный исход, чтобы доля ошибок не росла от нагрузки.
-        if backend.provider != "stub":
-            METRICS.record_model(backend.provider, backend.model, None, time.monotonic() - started, "busy")
-        raise LlmError(f"{'локальная модель' if backend.provider == 'ollama' else 'облако'} занята другими запросами")
+        # Отказ очереди — не ошибка модели: отдельный исход в метриках, доля ошибок не растёт от нагрузки.
+        if backend.provider == "ollama":
+            raise LlmError("локальная модель занята другими запросами") from None  # rag пойдёт в облако
+        METRICS.record_model(backend.provider, backend.model, None, time.monotonic() - started, "busy")
+        raise  # облако переполнено — api.py ответит 503 «занято»
     except LlmError:
         if backend.provider != "stub":
             METRICS.record_model(backend.provider, backend.model, None, time.monotonic() - started, "error")

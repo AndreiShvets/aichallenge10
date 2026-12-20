@@ -94,9 +94,9 @@ class GigaChatModel:
             with gate("gigachat"):
                 # 429/5xx/обрывы повторяем до двух раз с паузой: облако под нагрузкой отвечает 429 дольше секунды
                 data = retry_transient(lambda: self.backend.gigachat.chat_messages(token, body), attempts=3, pause=2.0)
-        except BusyError as exc:
+        except BusyError:
             METRICS.record_model("gigachat", self.model, None, time.monotonic() - started, "busy")
-            raise LlmError("очередь к облаку переполнена") from exc
+            raise  # api.py ответит 503 «занято»; посреди цикла — честный частичный ответ
         except GigaChatError as exc:
             METRICS.record_model("gigachat", self.model, None, time.monotonic() - started, "error")
             raise LlmError(f"облако не ответило: {exc}") from exc
@@ -337,11 +337,12 @@ class Agent:
             except TimeoutError:
                 METRICS.retry("turn_deadline")
                 return partial("Не успел закончить: превышено время на реплику")
-            except LlmError as exc:
+            except (LlmError, BusyError) as exc:
                 if not log:
                     raise  # первый же шаг не состоялся — честный 503 из api.py
                 METRICS.retry("model_failed_midway")
-                return partial(f"Модель перестала отвечать ({str(exc)[:80]})")
+                head = "Очередь к облаку переполнена" if isinstance(exc, BusyError) else "Модель перестала отвечать"
+                return partial(f"{head} ({str(exc)[:80]})")
             if call is None:
                 forced = unfinished_write()
                 if forced is not None:
@@ -435,7 +436,7 @@ class Agent:
                     {"role": "user", "content": f"{request}\n\nНайденные фрагменты курса (источник | раздел | текст):\n{materials}"}]
         try:
             call, _ = self._parse(self.model.reply(messages, [tool.schema()], tool=tool.name))
-        except LlmError:
+        except (LlmError, BusyError):
             return None  # у пользователя остаётся честный ответ основного цикла, а не обрыв
         arguments = _arguments((call or {}).get("arguments"))
         if call is None or call.get("name") != tool.name:

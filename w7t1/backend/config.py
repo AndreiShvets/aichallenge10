@@ -95,8 +95,8 @@ class Settings:
     rate_limit_per_hour: int = 30  # запросов на устройство в час; 0 — без лимита
     daily_token_budget: int = 300_000  # 0 — без бюджета
     ollama_parallel: int = 1
-    gigachat_parallel: int = 2  # личный тариф GigaChat отвечает 429 уже на 3–4 одновременных запросах (замер w7t4)
-    queue_wait_seconds: int = 20
+    gigachat_parallel: int = 4  # больше — GigaChat личного тарифа отвечает 429 (замер w7t4); меньше — очередь не успевает за 40-секундными ответами
+    queue_wait_seconds: int = 60  # ответ облака занимает до 40 с: очередь должна вмещать ещё один ответ
     ollama_queue_wait: int = 3  # локальная модель одна и медленная: ждать её дольше — значит просто отложить ответ облака
     agent_step_timeout: int = 30
     turn_deadline: int = 50
@@ -188,8 +188,8 @@ def load_settings() -> Settings:
         rate_limit_per_hour=whole("RATE_LIMIT_PER_HOUR", 30),
         daily_token_budget=whole("DAILY_TOKEN_BUDGET", 300_000),
         ollama_parallel=integer("OLLAMA_PARALLEL", 1),
-        gigachat_parallel=integer("GIGACHAT_PARALLEL", 2),
-        queue_wait_seconds=integer("QUEUE_WAIT_SECONDS", 20),
+        gigachat_parallel=integer("GIGACHAT_PARALLEL", 4),
+        queue_wait_seconds=integer("QUEUE_WAIT_SECONDS", 60),
         ollama_queue_wait=integer("OLLAMA_QUEUE_WAIT", 3),
         agent_step_timeout=integer("AGENT_STEP_TIMEOUT", 30),
         turn_deadline=integer("TURN_DEADLINE", 50),
