@@ -233,7 +233,8 @@ class SchedulerTest(unittest.TestCase):
 
         def probe() -> dict[str, Any]:
             probes.append(1)
-            return {"local": {"ok": False}, "embedder": {"ok": True}, "index": {"ok": True}, "cloud": {"ok": True}}
+            return {"status": "degraded", "index": {"chunks": 467}, "local": {"ok": False}, "embedder": {"ok": True},
+                    "cloud": {"ok": True}}
 
         scheduler = Scheduler(self.settings, Prometheus(self.fake.url), Observer(None), Mailer(self.settings, self.outbox),
                               quiet=True, health=probe)

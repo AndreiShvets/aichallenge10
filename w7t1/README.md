@@ -54,6 +54,7 @@ w7t1/
 │   ├── api.py                    HTTP-API, JSON-ошибки 400/404/500/503, журнал без текста вопросов
 │   ├── assistant.py              retrieve → локальная модель → проверки → облако; health
 │   ├── agent.py, tools.py, notes.py   агент с инструментами (w7t2): цикл модели, реестр инструментов, заметки устройств
+│   ├── metrics.py, pricing.py, observer.py, scheduler.py, mailer.py   мониторинг и агент-наблюдатель (w7t3)
 │   ├── rag.py, verify.py, retrieval.py, llm.py, ollama_client.py, gigachat_client.py   пайплайн из w6t5
 │   ├── config.py                 настройки из окружения и .env
 │   ├── app.py                    точка входа
@@ -71,7 +72,8 @@ w7t1/
 │   └── app/                      MainActivity, ChatViewModel, AssistantRepository, DeviceId,
 │                                 ChatScreen (пузыри, журнал вызовов, ConfirmCard, NotesSheet); клиент генерируется в build/generated
 └── deploy/
-    ├── compose.yaml              ollama, models (разовая загрузка), backend, web
+    ├── compose.yaml              ollama, models (разовая загрузка), backend, prometheus, grafana, web
+    ├── monitoring/               prometheus.yml и provisioning Grafana: дашборд и источник данных (w7t3)
     ├── Caddyfile                 :80 → статика и /api
     ├── bootstrap.sh              с нуля одной командой (Docker, .env с ключом, запуск)
     └── deploy.sh                 скачать образы, перезапустить стек, дождаться здоровья

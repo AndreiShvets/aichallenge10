@@ -95,8 +95,11 @@ class Scheduler:
             except Exception as exc:  # noqa: BLE001 — проверка здоровья не должна ронять наблюдателя
                 self._log("health_error", error=str(exc)[:200])
         # Компоненты — из свежего health(): датчик в Prometheus обновится только следующим сбором.
-        components = ({name: bool(health[name]["ok"]) for name in ("index", "local", "embedder", "cloud")}
-                      if isinstance(health, dict) else None)
+        components = None
+        if isinstance(health, dict):
+            # index в health() — это {"chunks": N}, остальные компоненты — {"ok": bool}
+            components = {"index": bool(health.get("index", {}).get("chunks")),
+                          **{name: bool(health.get(name, {}).get("ok")) for name in ("local", "embedder", "cloud")}}
         problems = find_problems(self.prometheus, self.settings.alert_error_ratio,
                                  self.settings.token_budget_hour, self.settings.balance_min_tokens, components)
         signature = tuple(problems)
