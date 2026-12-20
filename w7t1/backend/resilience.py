@@ -19,7 +19,7 @@ from ollama_client import OllamaError
 
 T = TypeVar("T")
 
-TRANSIENT_MARKERS = ("HTTP 5", "HTTP 429", "Не удалось подключиться", "timed out", "Timeout", "Connection reset",
+TRANSIENT_MARKERS = ("HTTP 5", "HTTP 429", "Не удалось подключиться", "timed out", "Timeout", "таймаут", "Connection reset",
                      "Remote end closed", "не отвечает")
 
 

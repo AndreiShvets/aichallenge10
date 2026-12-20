@@ -14,6 +14,7 @@ import tempfile
 import time
 import uuid
 import urllib.error
+from collections.abc import Iterator
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
@@ -44,6 +45,15 @@ class GigaChatError(RuntimeError):
 # Что записать о каждом HTTP-обмене: время, шаг, метод, URL, запрос, статус,
 # ответ. Пишется и успешный ответ, и ошибка HTTP, и отказ сети.
 HttpLogger = Callable[[dict[str, Any]], None]
+
+
+def _bounded(response: http.client.HTTPResponse, deadline: float, limit: float) -> Iterator[bytes]:
+    """Таймаут сокета — пауза между кусками потока, а не весь ответ: общий лимит держим отдельно,
+    иначе зависшая генерация идёт, пока шлюз шлёт keep-alive."""
+    for raw in response:
+        if time.monotonic() > deadline:
+            raise StreamError(f"таймаут ответа: поток не завершился за {limit:g} с")
+        yield raw
 
 
 class GigaChatClient:
@@ -211,7 +221,7 @@ class GigaChatClient:
                 self._log_http("POST", url, headers, data, response.status, detail.encode(),
                                time.time() - started, None)
                 raise GigaChatError(f"HTTP {response.status} при запросе {url}: {detail}")
-            return collect_sse(response, on_text)
+            return collect_sse(_bounded(response, time.monotonic() + self.timeout, self.timeout), on_text)
         except (StreamError, OSError) as exc:
             if token is not None and token.cancelled:
                 raise Cancelled() from exc
