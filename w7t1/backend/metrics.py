@@ -11,6 +11,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -160,6 +161,8 @@ class Metrics:
         self.registry = Registry()
         self.recent: deque[ModelCall] = deque(maxlen=RECENT_MAX)
         self._local = threading.local()
+        # Дневной бюджет подписывается здесь: каждое обращение к модели докладывает свой расход.
+        self.on_model_call: Callable[[str, int], None] | None = None
 
     # --- обращение к модели --------------------------------------------------------
 
@@ -192,7 +195,19 @@ class Metrics:
         self.registry.histogram("llm_request_duration_seconds", "Время ответа модели", ("model",), LLM_BUCKETS).observe(
             {"model": model}, seconds)
         self.recent.append(call)
+        if self.on_model_call is not None:
+            self.on_model_call(model, prompt + completion)
         return call
+
+    # --- кэш и лимиты --------------------------------------------------------------------------
+
+    def cache(self, kind: str, hit: bool) -> None:
+        self.registry.counter("cache_lookups_total", "Обращения к кэшу ответов", ("kind", "result")).add(
+            {"kind": kind, "result": "hit" if hit else "miss"}, 1)
+
+    def rejected(self, reason: str) -> None:
+        self.registry.counter("requests_rejected_total", "Запросы, отклонённые лимитами или очередью", ("reason",)).add(
+            {"reason": reason}, 1)
 
     # --- агент ----------------------------------------------------------------------
 

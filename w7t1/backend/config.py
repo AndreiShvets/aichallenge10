@@ -14,7 +14,7 @@ from pathlib import Path
 BACKEND_DIR = Path(__file__).resolve().parent
 SERVICE_DIR = BACKEND_DIR.parent
 REPO_ROOT = SERVICE_DIR.parent
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 LOCAL_MODEL = "qwen2.5:7b"
 CLOUD_MODEL = "GigaChat"
 EMBED_MODEL = "nomic-embed-text"
@@ -85,6 +85,20 @@ class Settings:
     mail_to: str = ""
     scheduler: bool = True  # SCHEDULER=off — наблюдатель без расписания (тесты, локальный запуск)
     report_on_start: bool = False  # REPORT_ON_START=1 — сводка сразу после старта, для проверки доставки
+    # Стоимость и нагрузка (w7t4). Выключатели нужны для честного сравнения «до/после» на одном коде.
+    cache_enabled: bool = True  # CACHE=off — кэш ответов выключен
+    cache_ttl: int = 86400
+    cache_max: int = 500
+    tools_by_intent: bool = True  # TOOLS_BY_INTENT=off — агенту всегда все схемы инструментов
+    small_talk: bool = True
+    narrative_model: str = "local"  # local | cloud — кто пишет комментарии к сводкам и предупреждениям
+    rate_limit_per_hour: int = 30  # запросов на устройство в час; 0 — без лимита
+    daily_token_budget: int = 300_000  # 0 — без бюджета
+    ollama_parallel: int = 1
+    gigachat_parallel: int = 4
+    queue_wait_seconds: int = 20
+    agent_step_timeout: int = 30
+    turn_deadline: int = 50
 
 
 def load_settings() -> Settings:
@@ -164,4 +178,17 @@ def load_settings() -> Settings:
         mail_to=os.environ.get("MAIL_TO", "").strip(),
         scheduler=os.environ.get("SCHEDULER", "on").strip().lower() != "off",
         report_on_start=os.environ.get("REPORT_ON_START", "").strip().lower() in ("1", "true", "yes", "on"),
+        cache_enabled=os.environ.get("CACHE", "on").strip().lower() != "off",
+        cache_ttl=integer("CACHE_TTL", 86400),
+        cache_max=integer("CACHE_MAX", 500),
+        tools_by_intent=os.environ.get("TOOLS_BY_INTENT", "on").strip().lower() != "off",
+        small_talk=os.environ.get("SMALL_TALK", "on").strip().lower() != "off",
+        narrative_model=os.environ.get("NARRATIVE_MODEL", "local").strip().lower() or "local",
+        rate_limit_per_hour=whole("RATE_LIMIT_PER_HOUR", 30),
+        daily_token_budget=whole("DAILY_TOKEN_BUDGET", 300_000),
+        ollama_parallel=integer("OLLAMA_PARALLEL", 1),
+        gigachat_parallel=integer("GIGACHAT_PARALLEL", 4),
+        queue_wait_seconds=integer("QUEUE_WAIT_SECONDS", 20),
+        agent_step_timeout=integer("AGENT_STEP_TIMEOUT", 30),
+        turn_deadline=integer("TURN_DEADLINE", 50),
     )

@@ -2,7 +2,7 @@ openapi: 3.1.0
 
 info:
   title: Ассистент по курсу
-  version: 0.2.0
+  version: 0.3.0
   description: >
     Отвечает на вопросы по документации курса: ищет нужные фрагменты в индексе,
     сначала отвечает локальной моделью, проверяет ответ и при провале проверки
@@ -64,8 +64,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "429":
+          description: Дневной бюджет токенов сервиса исчерпан — до 00:00 МСК; текст в error объясняет, что делать
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "503":
-          description: Не ответила ни локальная модель, ни облако
+          description: Не ответила ни локальная модель, ни облако, либо сервер перегружен
           content:
             application/json:
               schema:
@@ -123,8 +129,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "429":
+          description: Лимит запросов в час для устройства или дневной бюджет токенов исчерпан; текст в error объясняет, что делать
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "503":
-          description: Облачная модель не ответила
+          description: Облачная модель не ответила, либо очередь к ней переполнена
           content:
             application/json:
               schema:
@@ -166,8 +178,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "429":
+          description: Лимит запросов в час для устройства или дневной бюджет токенов исчерпан
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "503":
-          description: Облачная модель не ответила
+          description: Облачная модель не ответила, либо очередь к ней переполнена
           content:
             application/json:
               schema:

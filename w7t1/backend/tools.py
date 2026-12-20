@@ -337,9 +337,10 @@ class ToolRegistry:
     def __init__(self, tools: list[Tool]) -> None:
         self._tools = {tool.name: tool for tool in tools}
 
-    def schemas(self) -> list[dict[str, Any]]:
-        """Схемы для поля functions запроса к модели."""
-        return [tool.schema() for tool in self._tools.values()] + [ASK_USER]
+    def schemas(self, names: list[str] | None = None) -> list[dict[str, Any]]:
+        """Схемы для поля functions запроса к модели; names — подмножество по намерению реплики (ask_user всегда)."""
+        tools = [tool for tool in self._tools.values() if names is None or tool.name in names]
+        return [tool.schema() for tool in tools] + [ASK_USER]
 
     def describe(self) -> list[dict[str, Any]]:
         """Для GET /api/tools: то же, что видит модель, с признаком изменения данных.

@@ -23,12 +23,15 @@ from urllib.parse import parse_qs
 
 from agent import Agent, AgentError
 from assistant import Assistant
+from cache import AnswerCache, cache_key
 from config import Settings
 from gigachat_client import GigaChatError
+from limits import Limiter
 from llm import LlmError
 from metrics import METRICS
 from notes import NoteStore
 from ollama_client import OllamaError
+from resilience import BusyError
 
 # Те же границы, что в контракте; здесь они проверяются ещё раз, чтобы контракт и код не разошлись.
 MIN_QUESTION = 3
@@ -58,6 +61,8 @@ class Route:
     notes: NoteStore
     openapi_file: Path
     quiet: bool = False
+    cache: AnswerCache | None = None
+    limiter: Limiter | None = None
 
 
 def make_handler(route: Route) -> type[BaseHTTPRequestHandler]:
@@ -121,10 +126,22 @@ def make_handler(route: Route) -> type[BaseHTTPRequestHandler]:
             try:
                 if self.path == "/api/ask":
                     question = self._question()
-                    answer = route.assistant.ask(question)
-                    answered_by = answer.answered_by
-                    self._json(200, answer.to_dict())
+                    self._check_limits(device=False)
+                    key = cache_key("ask", question)
+                    hit = route.cache.get(key) if route.cache is not None else None
+                    METRICS.cache("ask", hit is not None)
+                    if hit is not None:
+                        answered_by = "cache"
+                        self._json(200, hit, {"X-Cache": "hit"})
+                    else:
+                        answer = route.assistant.ask(question)
+                        answered_by = answer.answered_by
+                        payload = answer.to_dict()
+                        if route.cache is not None and answer.found:
+                            route.cache.put(key, payload)
+                        self._json(200, payload, {"X-Cache": "miss"})
                 elif self.path == "/api/chat":
+                    self._check_limits(device=True)
                     payload = self._body()
                     message = payload.get("message")
                     if not isinstance(message, str):
@@ -136,9 +153,11 @@ def make_handler(route: Route) -> type[BaseHTTPRequestHandler]:
                     if conversation is not None and not isinstance(conversation, str):
                         raise ApiError(400, "conversation_id должен быть строкой")
                     result = route.agent.chat(self._client_id(), message, conversation)
-                    answered_by = f"agent:{result['status']}"
-                    self._json(200, result)
+                    cached = result.pop("_cached", False)
+                    answered_by = "agent:cache" if cached else f"agent:{result['status']}"
+                    self._json(200, result, {"X-Cache": "hit" if cached else "miss"})
                 elif self.path == "/api/chat/confirm":
+                    self._check_limits(device=True)
                     payload = self._body()
                     conversation = payload.get("conversation_id")
                     pending = payload.get("pending_id")
@@ -155,6 +174,9 @@ def make_handler(route: Route) -> type[BaseHTTPRequestHandler]:
                 self._json(exc.status, {"error": exc.message})
             except AgentError as exc:
                 self._json(404, {"error": str(exc)})
+            except BusyError:
+                METRICS.rejected("busy")
+                self._json(503, {"error": "Сервер занят: слишком много одновременных запросов. Повторите через несколько секунд."})
             except LlmError as exc:
                 print(f"ошибка модели: {exc}", file=sys.stderr, flush=True)
                 message = AGENT_UNAVAILABLE_MESSAGE if self.path.startswith("/api/chat") else UNAVAILABLE_MESSAGE
@@ -165,6 +187,21 @@ def make_handler(route: Route) -> type[BaseHTTPRequestHandler]:
             except Exception as exc:  # noqa: BLE001
                 self._internal(exc)
             self._log("POST", started, answered_by)
+
+        def _check_limits(self, device: bool) -> None:
+            """Лимиты проверяются до вызова модели: исчерпанный лимит не стоит ни токена."""
+            if route.limiter is None:
+                return
+            budget = route.limiter.budget_message()
+            if budget is not None:
+                METRICS.rejected("budget")
+                raise ApiError(429, budget)
+            if device:
+                wait = route.limiter.device_wait(self._client_id())
+                if wait > 0:
+                    METRICS.rejected("device")
+                    raise ApiError(429, f"Лимит {route.limiter.per_hour} запросов в час для устройства исчерпан. "
+                                        f"Повторите через {max(1, round(wait / 60))} мин.")
 
         def _question(self) -> str:
             """Вопрос из JSON-тела, уже проверенный по границам контракта."""
@@ -215,17 +252,19 @@ def make_handler(route: Route) -> type[BaseHTTPRequestHandler]:
             else:
                 self.close_connection = True
 
-        def _json(self, status: int, payload: dict[str, Any]) -> None:
+        def _json(self, status: int, payload: dict[str, Any], headers: dict[str, str] | None = None) -> None:
             self._send(status, json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                       "application/json; charset=utf-8")
+                       "application/json; charset=utf-8", headers)
 
-        def _send(self, status: int, body: bytes, content_type: str) -> None:
+        def _send(self, status: int, body: bytes, content_type: str, headers: dict[str, str] | None = None) -> None:
             self._record(status)
             self.status_sent = status
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
             try:
                 self.end_headers()
                 self.wfile.write(body)
@@ -250,10 +289,11 @@ def make_handler(route: Route) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
-def serve(settings: Settings, assistant: Assistant, agent: Agent, quiet: bool = False) -> int:
+def serve(settings: Settings, assistant: Assistant, agent: Agent, quiet: bool = False,
+          cache: AnswerCache | None = None, limiter: Limiter | None = None) -> int:
     """Поднимает сервер и обслуживает запросы до SIGTERM или SIGINT."""
     server = ThreadingHTTPServer((settings.host, settings.port),
-                                 make_handler(Route(assistant, agent, agent.notes, settings.openapi_file, quiet)))
+                                 make_handler(Route(assistant, agent, agent.notes, settings.openapi_file, quiet, cache, limiter)))
     server.daemon_threads = True
     print(f"Ассистент по курсу слушает {settings.host}:{settings.port}. Фрагментов в индексе: "
           f"{len(assistant.chunks)}, инструментов агента: {len(agent.registry.describe())}.", flush=True)

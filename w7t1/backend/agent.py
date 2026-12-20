@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 import threading
@@ -19,7 +20,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from gigachat_client import GigaChatError
+from gigachat_client import GigaChatClient, GigaChatError, default_ca_cert_files
+from cache import AnswerCache, cache_key
+from resilience import BusyError, gate, retry_transient
 from assistant import Assistant
 from config import Settings
 from llm import Backend, LlmError
@@ -88,7 +91,10 @@ class GigaChatModel:
         started = time.monotonic()
         try:
             token = self.backend.gigachat.get_access_token(True)
-            data = self.backend.gigachat.chat_messages(token, body)
+            with gate("gigachat"):
+                data = retry_transient(lambda: self.backend.gigachat.chat_messages(token, body))  # 5xx и обрывы повторяем один раз
+        except BusyError as exc:
+            raise LlmError("очередь к облаку переполнена") from exc
         except GigaChatError as exc:
             METRICS.record_model("gigachat", self.model, None, time.monotonic() - started, "error")
             raise LlmError(f"облако не ответило: {exc}") from exc
@@ -192,7 +198,8 @@ class Agent:
 
     def __init__(self, model: AgentModel, registry: ToolRegistry, notes: NoteStore, course: Course,
                  retrieve: Callable[[str], list[Chunk]], max_steps: int = DEFAULT_MAX_STEPS,
-                 prometheus: Prometheus | None = None) -> None:
+                 prometheus: Prometheus | None = None, cache: AnswerCache | None = None,
+                 tools_by_intent: bool = True, small_talk: bool = True, turn_deadline: float = 50.0) -> None:
         self.model = model
         self.registry = registry
         self.notes = notes
@@ -200,11 +207,27 @@ class Agent:
         self.retrieve = retrieve
         self.max_steps = max_steps
         self.prometheus = prometheus
+        self.cache = cache
+        self.tools_by_intent = tools_by_intent
+        self.small_talk = small_talk
+        self.turn_deadline = turn_deadline
         self._conversations: dict[str, Conversation] = {}
         self._lock = threading.Lock()
 
     def chat(self, client_id: str, text: str, conversation_id: str | None = None) -> dict[str, Any]:
         """Реплика пользователя; новый диалог, если conversation_id не задан."""
+        if conversation_id is None:
+            # Первая реплика: мелочи отвечаются правилом, повторные вопросы курса — из кэша, без модели.
+            greeting = small_talk_reply(text) if self.small_talk else None
+            if greeting is not None:
+                conversation = self._conversation(client_id, None)
+                with conversation.lock:
+                    conversation.messages.append({"role": "user", "content": text})
+                    conversation.messages.append({"role": "assistant", "content": greeting})
+                    return self._response(conversation, "answer", greeting, [], [], time.monotonic(), 0)
+            cached = self._cached_turn(client_id, text) if self.cache is not None and not WRITE_INTENT.search(text) else None
+            if cached is not None:
+                return cached
         conversation = self._conversation(client_id, conversation_id)
         with conversation.lock:
             if conversation.pending is not None:
@@ -212,6 +235,21 @@ class Agent:
                 self._close_pending(conversation, "Пользователь не подтвердил операцию и написал другое сообщение.")
             conversation.messages.append({"role": "user", "content": text})
             return self._run(conversation)
+
+    def _cached_turn(self, client_id: str, text: str) -> dict[str, Any] | None:
+        """Ответ на первую реплику из кэша: диалог создаётся, чтобы продолжение имело историю."""
+        assert self.cache is not None
+        hit = self.cache.get(cache_key("chat", text))
+        METRICS.cache("chat", hit is not None)
+        if hit is None:
+            return None
+        conversation = self._conversation(client_id, None)
+        with conversation.lock:
+            conversation.messages.append({"role": "user", "content": text})
+            conversation.messages.append({"role": "assistant", "content": hit["reply"]})
+            result = self._response(conversation, "answer", hit["reply"], hit["sources"], hit["tool_log"], time.monotonic(), 0)
+        result["_cached"] = True
+        return result
 
     def confirm(self, client_id: str, conversation_id: str, pending_id: str, accept: bool) -> dict[str, Any]:
         """Ответ на заявку: «да» выполняет инструмент и продолжает диалог, «нет» сообщает модели об отказе."""
@@ -254,12 +292,29 @@ class Agent:
 
         def unfinished_write() -> dict[str, Any] | None:
             """Явная просьба сохранить осталась без заявки — детерминированный шаг записи или None."""
-            return self._write_step(conversation, request, sources, log, started, steps) if write_intent and not wrote else None
+            if not (write_intent and not wrote) or time.monotonic() - started > self.turn_deadline:
+                return None
+            return self._write_step(conversation, request, sources, log, started, steps)
 
         def classified(parsed: tuple[dict[str, Any] | None, str | None]) -> tuple[dict[str, Any] | None, str | None]:
             """Просьба сохранить, а модель ответила текстом (часто «#create note … Заголовок: …» или «создал заметку»): это вызов, описанный словами, а не ответ."""
             call, reply = parsed
             return call, None if call is None and reply is not None and write_intent and not wrote else reply
+
+        schemas = self.registry.schemas(tools_for(request) if self.tools_by_intent else None)
+        first_turn = sum(1 for item in conversation.messages if item.get("role") == "user") == 1
+
+        def ask(messages: list[dict[str, Any]]) -> dict[str, Any]:
+            if time.monotonic() - started > self.turn_deadline:
+                raise TimeoutError("превышено время на реплику")
+            return self.model.reply(messages, schemas)
+
+        def partial(head: str) -> dict[str, Any]:
+            # Модель отказала посреди цикла: пользователь получает то, что уже собрано, а не пустоту.
+            done_items = "; ".join(f"{item['tool']} → {item['outcome']}" for item in log) or "ничего не успел"
+            reply = f"{head}. Успел сделать: {done_items}. Попробуйте повторить через минуту."
+            conversation.messages.append({"role": "assistant", "content": reply})
+            return self._response(conversation, "answer", reply, sources, log, started, steps)
 
         while steps < self.max_steps:
             steps += 1
@@ -268,21 +323,31 @@ class Agent:
                 # Модель нашла данные, но тянется к чтению заметок вместо записи: напоминание держит её на задаче.
                 system += "\n" + WRITE_NUDGE
             messages = [{"role": "system", "content": system}, *self._history(conversation)]
-            call, reply = classified(self._parse(self.model.reply(messages, self.registry.schemas())))
-            if call is None and reply is None and steps < self.max_steps:
-                # Модель написала вызов текстом, но аргументы не разобрать: повторяем с замечанием в системном промпте.
-                # В истории замечание не остаётся.
-                steps += 1
-                METRICS.retry("text_call_nudge")
-                nudged = [{"role": "system", "content": system + "\n" + TEXT_CALL_NUDGE}, *messages[1:]]
-                call, reply = classified(self._parse(self.model.reply(nudged, self.registry.schemas())))
+            try:
+                call, reply = classified(self._parse(ask(messages)))
+                if call is None and reply is None and steps < self.max_steps:
+                    # Модель написала вызов текстом, но аргументы не разобрать: повторяем с замечанием в системном промпте.
+                    # В истории замечание не остаётся.
+                    steps += 1
+                    METRICS.retry("text_call_nudge")
+                    nudged = [{"role": "system", "content": system + "\n" + TEXT_CALL_NUDGE}, *messages[1:]]
+                    call, reply = classified(self._parse(ask(nudged)))
+            except TimeoutError:
+                METRICS.retry("turn_deadline")
+                return partial("Не успел закончить: превышено время на реплику")
+            except LlmError as exc:
+                if not log:
+                    raise  # первый же шаг не состоялся — честный 503 из api.py
+                METRICS.retry("model_failed_midway")
+                return partial(f"Модель перестала отвечать ({str(exc)[:80]})")
             if call is None:
                 forced = unfinished_write()
                 if forced is not None:
                     return forced
                 reply = reply or "Не получилось оформить вызов инструмента. Попробуйте переформулировать запрос."
                 conversation.messages.append({"role": "assistant", "content": reply})
-                return self._response(conversation, "answer", reply, sources, log, started, steps)
+                return self._remember(request, write_intent, first_turn, log,
+                                      self._response(conversation, "answer", reply, sources, log, started, steps))
             name = str(call.get("name") or "")
             arguments = _arguments(call.get("arguments"))
             if name == ASK_USER["name"]:
@@ -343,6 +408,16 @@ class Agent:
         conversation.messages.append({"role": "assistant", "content": reply})
         return self._response(conversation, "answer", reply, sources, log, started, steps)
 
+    def _remember(self, request: str, write_intent: bool, first_turn: bool,
+                  log: list[dict[str, Any]], response: dict[str, Any]) -> dict[str, Any]:
+        """Ответ на первую реплику, прошедший только через чтение, — в кэш: от устройства он не зависит."""
+        if (self.cache is None or not first_turn or write_intent or response["status"] != "answer"
+                or any(item["tool"] not in CACHEABLE_TOOLS for item in log)):
+            return response
+        self.cache.put(cache_key("chat", request), {"reply": response["reply"], "sources": response["sources"],
+                                                   "tool_log": response["tool_log"]})
+        return response
+
     def _write_step(self, conversation: Conversation, request: str, sources: list[dict[str, str]],
                     log: list[dict[str, Any]], started: float, steps: int) -> dict[str, Any] | None:
         """Один вызов, требующий create_note на чистом transcript: просьба пользователя и найденные фрагменты.
@@ -356,7 +431,10 @@ class Agent:
                                  for number, item in enumerate(sources, 1)) or "Фрагменты курса не находили: текст заметки возьми из просьбы пользователя."
         messages = [{"role": "system", "content": SYSTEM_PROMPT + "\n" + WRITE_STEP_NUDGE},
                     {"role": "user", "content": f"{request}\n\nНайденные фрагменты курса (источник | раздел | текст):\n{materials}"}]
-        call, _ = self._parse(self.model.reply(messages, [tool.schema()], tool=tool.name))
+        try:
+            call, _ = self._parse(self.model.reply(messages, [tool.schema()], tool=tool.name))
+        except LlmError:
+            return None  # у пользователя остаётся честный ответ основного цикла, а не обрыв
         arguments = _arguments((call or {}).get("arguments"))
         if call is None or call.get("name") != tool.name:
             return None
@@ -483,6 +561,40 @@ WRITE_NUDGE = ("Данные найдены. Пользователь проси
                "с заголовком и текстом из найденного.")
 WRITE_STEP_NUDGE = ("Пользователь просил сохранить заметку из найденных материалов. Оформи создание заметки вызовом "
                     "create_note: title — короткий заголовок, text — краткий вывод из материалов по существу просьбы.")
+# Инструменты по намерению: схемы всех 15 инструментов стоят ~1 400 токенов на каждом шаге, а заметки нужны
+# только когда речь о заметках, наблюдатель — только о сервисе. Правила в коде, не в промпте.
+NOTES_INTENT = re.compile(r"заметк|сохрани|запиши|удали|создай|добавь|измени|перепиш|тег", re.I)
+OBSERVER_INTENT = re.compile(r"сервис|ошибк|расход|токен|стоим|метрик|нагрузк|бюджет|баланс|мониторинг|prometheus|grafana|"
+                             r"статистик|отч[её]т|сводк|дашборд|p95|сколько (запросов|стоил|стоит|потрачено)", re.I)
+COURSE_TOOLS = ["search_course", "list_tasks", "get_task", "count_fragments"]
+NOTES_TOOLS = ["list_notes", "get_note", "create_note", "update_note", "delete_note"]
+# Ответы таких реплик не зависят от устройства — их можно отдать другому пользователю с тем же вопросом.
+CACHEABLE_TOOLS = set(COURSE_TOOLS) | {tool.name for tool in OBSERVER_TOOLS}
+# Мелкие реплики не стоят вызова модели: ответ правилом, ноль токенов.
+SMALL_TALK = [
+    (re.compile(r"^\s*(спасибо|благодарю|спс|thanks)[\s!.]*$", re.I),
+     "Пожалуйста! Если нужен курс или заметки — я здесь."),
+    (re.compile(r"^\s*(привет|здравствуй|добрый\s+(день|вечер|утро)|hi|hello)[\s!.]*$", re.I),
+     "Привет! Спросите о курсе, попросите сохранить заметку или узнайте состояние сервиса."),
+    (re.compile(r"^\s*(ок|окей|хорошо|понятно|ясно)[\s!.]*$", re.I), "Хорошо. Что дальше?"),
+]
+
+
+def tools_for(message: str) -> list[str]:
+    """Имена инструментов, которые модель увидит для этой реплики."""
+    names = list(COURSE_TOOLS)
+    if NOTES_INTENT.search(message):
+        names += NOTES_TOOLS
+    if OBSERVER_INTENT.search(message):
+        names += [tool.name for tool in OBSERVER_TOOLS]
+    return names
+
+
+def small_talk_reply(text: str) -> str | None:
+    for pattern, reply in SMALL_TALK:
+        if pattern.match(text):
+            return reply
+    return None
 
 
 def _cancelled(message: str) -> str:
@@ -545,13 +657,22 @@ class NoCloudModel:
         raise LlmError("агенту нужен ключ GIGACHAT_CREDENTIALS: без облачной модели он не выбирает инструменты")
 
 
-def build_agent(settings: Settings, assistant: Assistant) -> Agent:
+def build_agent(settings: Settings, assistant: Assistant, cache: AnswerCache | None = None) -> Agent:
     """Агент сервиса: инструменты, заметки устройства, документы курса и поиск из ассистента."""
     if settings.stub:
         model: AgentModel = StubAgentModel()
     elif assistant.cloud is None:
         model = NoCloudModel()
     else:
-        model = GigaChatModel(assistant.cloud, settings.agent_model)
+        backend = assistant.cloud
+        if backend.gigachat is not None and settings.agent_step_timeout:
+            # Шаг агента не должен висеть 120 с как запрос /api/ask: свой клиент с коротким таймаутом,
+            # кэш токена общий с ассистентом.
+            client = GigaChatClient(credentials=settings.gigachat_credentials, scope=settings.gigachat_scope,
+                                    timeout=float(settings.agent_step_timeout), ca_cert_files=default_ca_cert_files(),
+                                    token_cache_file=backend.gigachat.token_cache_file)
+            backend = dataclasses.replace(backend, gigachat=client)
+        model = GigaChatModel(backend, settings.agent_model)
     return Agent(model, ToolRegistry(TOOLS + OBSERVER_TOOLS), NoteStore(settings.notes_file), Course(assistant.chunks),
-                 lambda question: assistant.retrieve(question).hits, settings.agent_steps, Prometheus(settings.prometheus_url))
+                 lambda question: assistant.retrieve(question).hits, settings.agent_steps, Prometheus(settings.prometheus_url),
+                 cache, settings.tools_by_intent, settings.small_talk, float(settings.turn_deadline))

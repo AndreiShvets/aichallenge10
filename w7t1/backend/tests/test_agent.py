@@ -33,11 +33,13 @@ class Scripted:
         self.replies = list(replies)
         self.seen: list[list[dict[str, Any]]] = []
         self.tools: list[str | None] = []
+        self.schemas: list[list[dict[str, Any]]] = []
 
     def reply(self, messages: list[dict[str, Any]], functions: list[dict[str, Any]],
              tool: str | None = None) -> dict[str, Any]:
         self.seen.append([dict(item) for item in messages])
         self.tools.append(tool)
+        self.schemas.append([dict(item) for item in functions])
         item = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
         if isinstance(item, Exception):
             raise item
@@ -52,9 +54,9 @@ def say(text: str) -> dict[str, Any]:
     return {"role": "assistant", "content": text}
 
 
-def make_agent(model: Any, max_steps: int = 4) -> Agent:
+def make_agent(model: Any, max_steps: int = 4, **options: Any) -> Agent:
     return Agent(model, ToolRegistry(TOOLS), NoteStore(Path(tempfile.mkdtemp()) / "notes.json"), Course(CHUNKS),
-                 lambda query: CHUNKS[:1], max_steps)
+                 lambda query: CHUNKS[:1], max_steps, **options)
 
 
 class AgentLoopTest(unittest.TestCase):
@@ -305,7 +307,18 @@ class AgentLoopTest(unittest.TestCase):
             agent.chat(DEVICE, "Привет", "нет-такого-диалога")
         dead = make_agent(Scripted(LlmError("облако молчит")))
         with self.assertRaises(LlmError):
-            dead.chat(DEVICE, "Привет")
+            dead.chat(DEVICE, "Что в курсе про порты?")
+
+    def test_small_talk_is_answered_by_a_rule_without_the_model(self) -> None:
+        model = Scripted(say("Не должно прозвучать."))
+        agent = make_agent(model)
+        for text in ("Спасибо!", "привет", "Ок"):
+            result = agent.chat(DEVICE, text)
+            self.assertEqual(result["status"], "answer")
+            self.assertIn("Пожалуйста" if text.startswith("Спас") else ("Привет" if text == "привет" else "Хорошо"),
+                          result["reply"])
+        self.assertEqual(len(model.seen), 0)
+        self.assertFalse(make_agent(Scripted(say("Живой ответ")), small_talk=False).chat(DEVICE, "Спасибо")["reply"].startswith("Пожалуйста"))
 
 
 class StubModelTest(unittest.TestCase):

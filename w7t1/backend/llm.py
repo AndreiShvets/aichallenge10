@@ -21,6 +21,7 @@ from typing import Any
 from gigachat_client import GigaChatClient, GigaChatError
 from metrics import METRICS
 from ollama_client import OllamaClient, OllamaError
+from resilience import BusyError, gate, retry_transient
 
 FIRST_FRAGMENT = re.compile(r"\[1\] Источник: [^\n]*\n([^\n]*)")
 
@@ -101,7 +102,10 @@ def _complete_ollama(backend: Backend, prompt: str, schema: dict[str, Any] | Non
                      started: float) -> Completion:
     assert backend.ollama is not None
     try:
-        data = backend.ollama.structured(backend.model, prompt, schema, backend.num_ctx, backend.max_tokens)
+        with gate("ollama"):
+            data = backend.ollama.structured(backend.model, prompt, schema, backend.num_ctx, backend.max_tokens)
+    except BusyError as exc:
+        raise LlmError("локальная модель занята другими запросами") from exc
     except OllamaError as exc:
         raise LlmError(str(exc)) from exc
     message = data.get("message") or {}
@@ -138,7 +142,10 @@ def _complete_gigachat(backend: Backend, prompt: str, schema: dict[str, Any] | N
     try:
         # Токен берётся перед каждым запросом: клиент сам берёт его из кэша, пока не истёк.
         token = backend.gigachat.get_access_token(True)
-        data = backend.gigachat.chat_messages(token, body)
+        with gate("gigachat"):
+            data = retry_transient(lambda: backend.gigachat.chat_messages(token, body))
+    except BusyError as exc:
+        raise LlmError("облако перегружено: слишком много одновременных запросов") from exc
     except GigaChatError as exc:
         raise LlmError(str(exc)) from exc
     choice = (data.get("choices") or [{}])[0]

@@ -72,6 +72,9 @@ services:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=15d
+    ports:
+      # Только с самого сервера (нагрузочный прогон w7t4 снимает метрики); снаружи Caddy это не отдаёт.
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus:/prometheus

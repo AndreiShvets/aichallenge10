@@ -27,6 +27,7 @@ from gigachat_client import GigaChatClient, default_ca_cert_files
 from llm import Backend, LlmError
 from metrics import METRICS
 from ollama_client import OllamaClient, OllamaError
+from resilience import gate
 from config import VERSION, ServiceError, Settings
 from rag import RagAnswer, ask, fit_context
 from retrieval import (
@@ -204,8 +205,6 @@ class Assistant:
         self.local = local
         self.cloud = cloud
         self.ollama = ollama
-        # У облака один клиент и один кэш токена: запросы к нему сериализуются.
-        self._cloud_lock = threading.Lock()
         # Проверка health не ждёт идущего облачного ответа — у неё собственная блокировка.
         self._cloud_health_lock = threading.Lock()
         self._cloud_health: tuple[float, dict[str, Any]] | None = None
@@ -284,7 +283,7 @@ class Assistant:
     def _ask_cloud(self, question: str, retrieval: Retrieval) -> RagAnswer:
         if self.cloud is None:
             raise LlmError("облако не настроено: нет ключа")
-        with self._cloud_lock:
+        with gate("gigachat"):
             cloud = ask(self.cloud, question, fit_context(retrieval.hits, None), self.settings.retries)
         if cloud.unreachable:
             raise LlmError(cloud.errors[-1] if cloud.errors else "облако не ответило")
