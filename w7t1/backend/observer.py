@@ -101,15 +101,32 @@ def snapshot(prom: Prometheus, period: str) -> dict[str, Any]:
         },
         "tools": {k: _count(v) for k, v in _pairs(prom, f"sum by (tool, outcome) (increase(agent_tool_calls_total{window}))", ("tool", "outcome")).items()},
         "retries": {k: _count(v) for k, v in prom.table(f"sum by (kind) (increase(agent_retries_total{window}))", "kind").items()},
-        "components": prom.table("component_up", "component"),
+        # Слова вместо 0/1: модель читала нули как «всё работает».
+        "components": {name: "ok" if value >= 1 else "недоступен" for name, value in prom.table("component_up", "component").items()},
         "balance_tokens": prom.table("gigachat_balance_tokens", "model"),
     }
+
+
+def attention(data: dict[str, Any]) -> list[str]:
+    """Что в снимке требует внимания: готовые фразы, чтобы модель не пропустила проблему."""
+    items = [f"компонент {name} недоступен" for name, state in data["components"].items() if state != "ok"]
+    http = data["http"]
+    if http["total"] >= 5 and http["error_ratio"] >= 0.1:
+        items.append(f"доля ошибок 5xx — {http['error_ratio']:.0%} ({http['errors_5xx']} из {http['total']})")
+    for model, count in data["models"]["calls_error"].items():
+        if count >= 3:
+            items.append(f"модель {model}: ошибок за период — {count}")
+    return items
 
 
 def _service_summary(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     period = _period(args)
     data = snapshot(_client(ctx), period)
-    return ToolResult(True, f"сводка за {period}: запросов {data['http']['total']:.0f}, ошибок 5xx {data['http']['errors_5xx']:.0f}", data)
+    data["attention"] = attention(data)
+    summary = f"сводка за {period}: запросов {data['http']['total']}, ошибок 5xx {data['http']['errors_5xx']}"
+    if data["attention"]:
+        summary += "; требует внимания: " + "; ".join(data["attention"])
+    return ToolResult(True, summary, data)
 
 
 def _top_requests(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
@@ -216,7 +233,7 @@ def format_report(data: dict[str, Any], local_now: str, previous: dict[str, Any]
         lines.append("Инструменты: вызовов не было")
     retries = ", ".join(f"{kind} {_fmt(value)}" for kind, value in sorted(data["retries"].items()) if value > 0)
     lines.append("Повторные обращения: " + (retries or "не было"))
-    lines.append("Компоненты: " + ", ".join(f"{name} {'ok' if value else 'недоступен'}" for name, value in sorted(data["components"].items())))
+    lines.append("Компоненты: " + ", ".join(f"{name} {state}" for name, state in sorted(data["components"].items())))
     if data["balance_tokens"]:
         lines.append("Баланс GigaChat: " + ", ".join(f"{model} {_fmt(value)}" for model, value in sorted(data["balance_tokens"].items())))
     if previous:

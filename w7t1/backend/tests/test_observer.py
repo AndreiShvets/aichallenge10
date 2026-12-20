@@ -98,7 +98,7 @@ class ObserverTest(unittest.TestCase):
         self.assertEqual(data["models"]["calls_ok"], {"GigaChat": 40.0, "qwen2.5:7b": 3.0})
         self.assertEqual(data["models"]["tokens"]["GigaChat|prompt"], 10000.0)
         self.assertEqual(data["models"]["cost_rub_by_model"], {"GigaChat": 0.78})
-        self.assertEqual(data["components"], {"local": 0.0, "cloud": 1.0})
+        self.assertEqual(data["components"], {"local": "недоступен", "cloud": "ok"})
         self.assertEqual(data["balance_tokens"], {"GigaChat": 245_000_000.0})
         self.assertTrue(all("[24h]" in query for query in self.fake.queries if "component_up" not in query and "balance" not in query))
 
