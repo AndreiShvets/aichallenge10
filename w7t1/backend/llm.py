@@ -88,6 +88,11 @@ def complete(backend: Backend, prompt: str, schema: dict[str, Any] | None) -> Co
             return _complete_stub(prompt, started)
         else:
             raise LlmError(f"Неизвестный провайдер: {backend.provider}")
+    except BusyError:
+        # Отказ очереди — не ошибка модели: в метриках отдельный исход, чтобы доля ошибок не росла от нагрузки.
+        if backend.provider != "stub":
+            METRICS.record_model(backend.provider, backend.model, None, time.monotonic() - started, "busy")
+        raise LlmError(f"{'локальная модель' if backend.provider == 'ollama' else 'облако'} занята другими запросами")
     except LlmError:
         if backend.provider != "stub":
             METRICS.record_model(backend.provider, backend.model, None, time.monotonic() - started, "error")
@@ -104,8 +109,6 @@ def _complete_ollama(backend: Backend, prompt: str, schema: dict[str, Any] | Non
     try:
         with gate("ollama"):
             data = backend.ollama.structured(backend.model, prompt, schema, backend.num_ctx, backend.max_tokens)
-    except BusyError as exc:
-        raise LlmError("локальная модель занята другими запросами") from exc
     except OllamaError as exc:
         raise LlmError(str(exc)) from exc
     message = data.get("message") or {}
@@ -143,9 +146,7 @@ def _complete_gigachat(backend: Backend, prompt: str, schema: dict[str, Any] | N
         # Токен берётся перед каждым запросом: клиент сам берёт его из кэша, пока не истёк.
         token = backend.gigachat.get_access_token(True)
         with gate("gigachat"):
-            data = retry_transient(lambda: backend.gigachat.chat_messages(token, body))
-    except BusyError as exc:
-        raise LlmError("облако перегружено: слишком много одновременных запросов") from exc
+            data = retry_transient(lambda: backend.gigachat.chat_messages(token, body), pause=3.0)
     except GigaChatError as exc:
         raise LlmError(str(exc)) from exc
     choice = (data.get("choices") or [{}])[0]

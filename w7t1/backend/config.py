@@ -97,6 +97,7 @@ class Settings:
     ollama_parallel: int = 1
     gigachat_parallel: int = 4
     queue_wait_seconds: int = 20
+    ollama_queue_wait: int = 3  # локальная модель одна и медленная: ждать её дольше — значит просто отложить ответ облака
     agent_step_timeout: int = 30
     turn_deadline: int = 50
 
@@ -189,6 +190,7 @@ def load_settings() -> Settings:
         ollama_parallel=integer("OLLAMA_PARALLEL", 1),
         gigachat_parallel=integer("GIGACHAT_PARALLEL", 4),
         queue_wait_seconds=integer("QUEUE_WAIT_SECONDS", 20),
+        ollama_queue_wait=integer("OLLAMA_QUEUE_WAIT", 3),
         agent_step_timeout=integer("AGENT_STEP_TIMEOUT", 30),
         turn_deadline=integer("TURN_DEADLINE", 50),
     )

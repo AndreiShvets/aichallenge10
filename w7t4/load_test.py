@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
@@ -28,9 +29,33 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "w7t1" / "backend"))
+# На сервере скрипт лежит одним файлом вне репозитория: результаты пишутся рядом с ним.
+OUT_DIR = ROOT if (ROOT / "w7t1").is_dir() else Path(__file__).resolve().parent
 
-from prometheus import Prometheus, PrometheusError  # noqa: E402
+
+class MetricsError(RuntimeError):
+    """Prometheus недоступен или вернул не то, что ждали."""
+
+
+class Prometheus:
+    """Мгновенные запросы к API Prometheus — то же, что backend/prometheus.py, но без импорта из бэкенда:
+    скрипт копируется на сервер одним файлом."""
+
+    def __init__(self, base_url: str, timeout: float = 10.0) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
+
+    def query(self, promql: str) -> list[dict[str, Any]]:
+        url = f"{self.base_url}/api/v1/query?" + urllib.parse.urlencode({"query": promql})
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url), timeout=self.timeout) as response:
+                payload = json.loads(response.read())
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            raise MetricsError(f"Prometheus недоступен: {str(exc)[:120]}") from exc
+        if payload.get("status") != "success":
+            raise MetricsError(f"Prometheus: {str(payload.get('error'))[:160]}")
+        result = (payload.get("data") or {}).get("result") or []
+        return result if isinstance(result, list) else []
 
 ASK_QUESTIONS = [
     "Какая тема задания w3t1?",
@@ -53,12 +78,13 @@ SNAPSHOTS = {
     "tokens": "sum(llm_tokens_total)",
     "cost": "sum(llm_cost_rubles_total)",
     "model_calls": "sum(llm_requests_total)",
-    "model_errors": 'sum(llm_requests_total{outcome!="ok"})',
+    "model_errors": 'sum(llm_requests_total{outcome="error"})',
+    "model_busy": 'sum(llm_requests_total{outcome="busy"})',
     "http": 'sum by (status) (http_requests_total{path=~"/api/(ask|chat|chat/confirm)"})',
     "cache_hits": 'sum(cache_lookups_total{result="hit"})',
     "cache_misses": 'sum(cache_lookups_total{result="miss"})',
     "rejected": "sum by (reason) (requests_rejected_total)",
-    "retries": "sum by (reason) (agent_retries_total)",
+    "retries": "sum by (kind) (agent_retries_total)",
 }
 
 
@@ -229,6 +255,7 @@ def print_report(report: Report) -> None:
             ("Токены моделей", f"{tokens:.0f}", f"{tokens / n:.0f}"),
             ("Стоимость, ₽ (оценка)", f"{cost:.4f}", f"{cost / n:.4f}"),
             ("Ошибки моделей", f"{delta(report.before, report.after, 'model_errors'):.0f}", ""),
+            ("Отказы очереди (busy)", f"{delta(report.before, report.after, 'model_busy'):.0f}", ""),
             ("Кэш: hit / miss", f"{delta(report.before, report.after, 'cache_hits'):.0f} / {delta(report.before, report.after, 'cache_misses'):.0f}", ""),
             ("Отклонено лимитами/очередью", f"{delta(report.before, report.after, 'rejected'):.0f}", ""),
             ("Повторы агента", f"{delta(report.before, report.after, 'retries'):.0f}", ""),
@@ -255,7 +282,7 @@ def print_table(headers: tuple[str, ...], rows: list[tuple[str, ...]]) -> None:
 
 def export(report: Report) -> Path:
     stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-    target = ROOT / f"w7t4_load_{re.sub(r'[^A-Za-z0-9_-]+', '_', report.label)}_{stamp}"
+    target = OUT_DIR / f"w7t4_load_{re.sub(r'[^A-Za-z0-9_-]+', '_', report.label)}_{stamp}"
     target.with_suffix(".json").write_text(json.dumps(asdict(report), ensure_ascii=False, indent=2), encoding="utf-8")
     with target.with_suffix(".csv").open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.writer(handle, delimiter=";")
@@ -272,7 +299,7 @@ def main() -> int:
     args = parse_args(sys.argv[1:])
     try:
         report = run(args)
-    except PrometheusError as exc:
+    except MetricsError as exc:
         raise AppError(f"Prometheus недоступен: {exc}") from exc
     print_report(report)
     export(report)

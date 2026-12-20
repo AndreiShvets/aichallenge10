@@ -77,8 +77,8 @@ GATES: dict[str, Gate] = {}
 
 
 def configure(settings: Settings) -> None:
-    """Очереди к моделям из настроек: Ollama на CPU одна, облако держит несколько параллельных."""
-    GATES["ollama"] = Gate("ollama", settings.ollama_parallel, float(settings.queue_wait_seconds))
+    """Очереди к моделям из настроек: Ollama на CPU одна (ждём недолго — облако ответит быстрее), облако держит несколько."""
+    GATES["ollama"] = Gate("ollama", settings.ollama_parallel, float(settings.ollama_queue_wait))
     GATES["gigachat"] = Gate("gigachat", settings.gigachat_parallel, float(settings.queue_wait_seconds))
 
 
