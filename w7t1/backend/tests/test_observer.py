@@ -102,6 +102,13 @@ class ObserverTest(unittest.TestCase):
         self.assertEqual(data["balance_tokens"], {"GigaChat": 245_000_000.0})
         self.assertTrue(all("[24h]" in query for query in self.fake.queries if "component_up" not in query and "balance" not in query))
 
+    def test_nan_from_prometheus_becomes_zero_and_valid_json(self) -> None:
+        # histogram_quantile без данных отдаёт NaN; в таком виде GigaChat отклоняет результат функции (422).
+        self.fake.answers = {**ANSWERS, "histogram_quantile": [series({}, float("nan"))]}
+        data = snapshot(self.prom, "1h")
+        self.assertEqual((data["http"]["p95_seconds"], data["models"]["p95_seconds"]), (0.0, 0.0))
+        self.assertNotIn("NaN", json.dumps(data))
+
     def test_report_is_numbers_only_and_compares_with_previous(self) -> None:
         data = snapshot(self.prom, "24h")
         text = format_report(data, "20.12.2026 20:00 МСК", previous={"http": {"total": 80}, "models": {
@@ -217,6 +224,16 @@ class SchedulerTest(unittest.TestCase):
         self.assertEqual(scheduler.run_once(late + 60), [])
         self.assertEqual(scheduler.run_once(late + 24 * 3600), [DAILY_SUBJECT])
         self.assertEqual(len(self.letters()), 2)
+
+    def test_health_is_probed_on_every_pass(self) -> None:
+        probes = []
+        self.fake.answers = {**ANSWERS, "by (status)": [series({"status": "200"}, 50)], "component_up": [series({"component": "local"}, 1)]}
+        from observer import Observer
+
+        scheduler = Scheduler(self.settings, Prometheus(self.fake.url), Observer(None), Mailer(self.settings, self.outbox),
+                              quiet=True, health=lambda: probes.append(1))
+        scheduler.run_once(time.time())
+        self.assertEqual(probes, [1])
 
     def test_balance_refreshes_from_the_api_once_in_six_hours_and_feeds_the_gauge(self) -> None:
         calls = []

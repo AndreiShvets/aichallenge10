@@ -11,6 +11,7 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from config import Settings
 from mailer import MailError, Mailer
@@ -26,13 +27,15 @@ ALERT_SUBJECT = "Ассистент по курсу — требует вним�
 
 class Scheduler:
     def __init__(self, settings: Settings, prometheus: Prometheus, observer: Observer, mailer: Mailer,
-                 refresh_balance: Callable[[], dict[str, float]] | None = None, quiet: bool = False) -> None:
+                 refresh_balance: Callable[[], dict[str, float]] | None = None, quiet: bool = False,
+                 health: Callable[[], Any] | None = None) -> None:
         self.settings = settings
         self.prometheus = prometheus
         self.observer = observer
         self.mailer = mailer
         self.refresh_balance = refresh_balance
         self.quiet = quiet
+        self.health = health  # обновляет датчики component_up: без опроса здоровья они бы застревали на старом значении
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.alerted: tuple[str, ...] | None = None
@@ -85,6 +88,11 @@ class Scheduler:
         now = time.time() if now is None else now
         sent: list[str] = []
         self.update_balance(now)
+        if self.health is not None:
+            try:
+                self.health()
+            except Exception as exc:  # noqa: BLE001 — проверка здоровья не должна ронять наблюдателя
+                self._log("health_error", error=str(exc)[:200])
         problems = find_problems(self.prometheus, self.settings.alert_error_ratio,
                                  self.settings.token_budget_hour, self.settings.balance_min_tokens)
         signature = tuple(problems)

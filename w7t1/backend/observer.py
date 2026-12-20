@@ -61,12 +61,16 @@ def _pairs(prom: Prometheus, promql: str, labels: tuple[str, str]) -> dict[str, 
 
 
 def _round(value: float, digits: int = 2) -> float:
-    return round(float(value), digits)
+    # histogram_quantile без данных отдаёт NaN; NaN — не JSON, и GigaChat отклоняет результат функции (422).
+    value = float(value)
+    if value != value or value in (float("inf"), float("-inf")):
+        return 0.0
+    return round(value, digits)
 
 
 def _count(value: float) -> int:
     """Счётчик за период: increase() экстраполирует и отдаёт дроби, а запросы и токены целые."""
-    return int(round(float(value)))
+    return int(round(_round(value)))
 
 
 def snapshot(prom: Prometheus, period: str) -> dict[str, Any]:

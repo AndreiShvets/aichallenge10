@@ -32,7 +32,8 @@ def build_scheduler(settings: Settings, assistant: Assistant) -> Scheduler:
     refresh: Callable[[], dict[str, float]] | None = None
     if not settings.stub and assistant.cloud is not None and assistant.cloud.gigachat is not None:
         refresh = partial(_balance, assistant.cloud.gigachat)
-    return Scheduler(settings, Prometheus(settings.prometheus_url), Observer(backend), Mailer(settings), refresh)
+    return Scheduler(settings, Prometheus(settings.prometheus_url), Observer(backend), Mailer(settings), refresh,
+                     health=assistant.health)
 
 
 def main() -> int:
