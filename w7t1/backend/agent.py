@@ -67,6 +67,10 @@ class AgentError(ValueError):
     """Диалог или заявка не найдены — пользователю вернётся 404."""
 
 
+class TurnDeadline(Exception):
+    """Время на реплику истекло: не ошибка модели, а отдельный исход с честным частичным ответом."""
+
+
 class AgentModel(Protocol):
     """Что агенту нужно от модели: имя и один ответ по истории и списку инструментов."""
 
@@ -308,7 +312,7 @@ class Agent:
 
         def ask(messages: list[dict[str, Any]]) -> dict[str, Any]:
             if time.monotonic() - started > self.turn_deadline:
-                raise TimeoutError("превышено время на реплику")
+                raise TurnDeadline("превышено время на реплику")
             return self.model.reply(messages, schemas)
 
         def partial(head: str) -> dict[str, Any]:
@@ -334,7 +338,7 @@ class Agent:
                     METRICS.retry("text_call_nudge")
                     nudged = [{"role": "system", "content": system + "\n" + TEXT_CALL_NUDGE}, *messages[1:]]
                     call, reply = classified(self._parse(ask(nudged)))
-            except TimeoutError:
+            except TurnDeadline:
                 METRICS.retry("turn_deadline")
                 return partial("Не успел закончить: превышено время на реплику")
             except (LlmError, BusyError) as exc:

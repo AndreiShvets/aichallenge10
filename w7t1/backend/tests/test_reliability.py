@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import http.server
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -23,10 +25,10 @@ import resilience  # noqa: E402
 import rag  # noqa: E402
 from agent import CACHEABLE_TOOLS, build_agent, tools_for  # noqa: E402
 from cache import AnswerCache, cache_key  # noqa: E402
-from gigachat_client import GigaChatError  # noqa: E402
+from gigachat_client import GigaChatClient, GigaChatError, default_ca_cert_files  # noqa: E402
 from limits import Limiter  # noqa: E402
 from llm import LlmError  # noqa: E402
-from resilience import BusyError, Gate, retry_transient  # noqa: E402
+from resilience import BusyError, Gate, is_transient, retry_transient  # noqa: E402
 from test_agent import DEVICE, Scripted, call, make_agent, say  # noqa: E402
 from test_backend import completion, make_assistant, scripted, settings  # noqa: E402
 
@@ -122,6 +124,32 @@ class GateTest(unittest.TestCase):
         with self.assertRaises(GigaChatError):
             retry_transient(broken, pause=0)
         self.assertEqual(len(attempts), 1)
+
+
+class TimeoutTest(unittest.TestCase):
+    def test_slow_cloud_body_becomes_a_transient_error_instead_of_a_raw_timeout(self) -> None:
+        class Slow(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # заголовки сразу, тело — позже таймаута клиента
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.flush()
+                time.sleep(1.5)
+                self.wfile.write(b"{}")
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        client = GigaChatClient(credentials="x", scope="GigaChat_API_PERS", timeout=0.5,
+                                ca_cert_files=default_ca_cert_files(), token_cache_file=None)
+        with self.assertRaises(GigaChatError) as caught:
+            client._request(f"http://127.0.0.1:{server.server_address[1]}/slow", "POST", {})
+        self.assertIn("таймаут", str(caught.exception))
+        self.assertTrue(is_transient(caught.exception))
 
 
 class IntentTest(unittest.TestCase):

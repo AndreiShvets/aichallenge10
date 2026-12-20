@@ -295,6 +295,11 @@ class GigaChatClient:
             self._log_http(method, url, headers, data, None, b"",
                            time.time() - started, log_context, str(exc.reason))
             raise GigaChatError(f"Не удалось подключиться к {url}: {exc.reason}") from exc
+        except TimeoutError as exc:
+            # Тело не пришло за self.timeout (urlopen не заворачивает таймаут чтения в URLError):
+            # без этого исключение уходило выше как TimeoutError, минуя повтор и честную ошибку.
+            self._log_http(method, url, headers, data, None, b"", time.time() - started, log_context, str(exc))
+            raise GigaChatError(f"таймаут ответа: {url} не ответил за {self.timeout:g} с") from exc
         self._log_http(method, url, headers, data, status, raw, time.time() - started,
                        log_context)
 
