@@ -64,6 +64,11 @@ def _round(value: float, digits: int = 2) -> float:
     return round(float(value), digits)
 
 
+def _count(value: float) -> int:
+    """Счётчик за период: increase() экстраполирует и отдаёт дроби, а запросы и токены целые."""
+    return int(round(float(value)))
+
+
 def snapshot(prom: Prometheus, period: str) -> dict[str, Any]:
     """Все ключевые числа за период одним словарём — основа сводки и ответов агента."""
     window = f"[{period}]"
@@ -72,24 +77,26 @@ def snapshot(prom: Prometheus, period: str) -> dict[str, Any]:
     errors = sum(value for status, value in by_status.items() if status.startswith("5"))
     return {
         "period": period,
+        "units": "время в секундах; стоимость в рублях (оценка по тарифу); p95 — 95 % обращений быстрее этого времени; "
+                  "ошибка_5xx — доля ответов с кодом 5xx",
         "http": {
-            "total": _round(total),
-            "errors_5xx": _round(errors),
+            "total": _count(total),
+            "errors_5xx": _count(errors),
             "error_ratio": _round(errors / total, 4) if total else 0.0,
-            "by_status": {key: _round(value) for key, value in sorted(by_status.items())},
+            "by_status": {key: _count(value) for key, value in sorted(by_status.items())},
             "p95_seconds": _round(prom.scalar(
                 f"histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{window})))"), 3),
         },
         "models": {
-            "calls_ok": {k: _round(v) for k, v in prom.table(f'sum by (model) (increase(llm_requests_total{{outcome="ok"}}{window}))', "model").items()},
-            "calls_error": {k: _round(v) for k, v in prom.table(f'sum by (model) (increase(llm_requests_total{{outcome="error"}}{window}))', "model").items()},
-            "tokens": {k: _round(v) for k, v in _pairs(prom, f"sum by (model, direction) (increase(llm_tokens_total{window}))", ("model", "direction")).items()},
+            "calls_ok": {k: _count(v) for k, v in prom.table(f'sum by (model) (increase(llm_requests_total{{outcome="ok"}}{window}))', "model").items()},
+            "calls_error": {k: _count(v) for k, v in prom.table(f'sum by (model) (increase(llm_requests_total{{outcome="error"}}{window}))', "model").items()},
+            "tokens": {k: _count(v) for k, v in _pairs(prom, f"sum by (model, direction) (increase(llm_tokens_total{window}))", ("model", "direction")).items()},
             "cost_rub_by_model": {k: _round(v) for k, v in prom.table(f"sum by (model) (increase(llm_cost_rubles_total{window}))", "model").items()},
             "p95_seconds": _round(prom.scalar(
                 f"histogram_quantile(0.95, sum by (le) (rate(llm_request_duration_seconds_bucket{window})))"), 3),
         },
-        "tools": {k: _round(v) for k, v in _pairs(prom, f"sum by (tool, outcome) (increase(agent_tool_calls_total{window}))", ("tool", "outcome")).items()},
-        "retries": {k: _round(v) for k, v in prom.table(f"sum by (kind) (increase(agent_retries_total{window}))", "kind").items()},
+        "tools": {k: _count(v) for k, v in _pairs(prom, f"sum by (tool, outcome) (increase(agent_tool_calls_total{window}))", ("tool", "outcome")).items()},
+        "retries": {k: _count(v) for k, v in prom.table(f"sum by (kind) (increase(agent_retries_total{window}))", "kind").items()},
         "components": prom.table("component_up", "component"),
         "balance_tokens": prom.table("gigachat_balance_tokens", "model"),
     }
@@ -128,11 +135,11 @@ def _error_rate(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     window = f"[{period}]"
     data = {
         "period": period,
-        "errors_5xx_by_path": {k: _round(v) for k, v in prom.table(f'sum by (path) (increase(http_requests_total{{status=~"5.."}}{window}))', "path").items() if v > 0},
-        "requests_by_path": {k: _round(v) for k, v in prom.table(f"sum by (path) (increase(http_requests_total{window}))", "path").items()},
-        "model_errors": {k: _round(v) for k, v in prom.table(f'sum by (model) (increase(llm_requests_total{{outcome="error"}}{window}))', "model").items() if v > 0},
-        "tool_errors": {k: _round(v) for k, v in _pairs(prom, f'sum by (tool, outcome) (increase(agent_tool_calls_total{{outcome!="pending"}}{window}))', ("tool", "outcome")).items() if v > 0},
-        "retries": {k: _round(v) for k, v in prom.table(f"sum by (kind) (increase(agent_retries_total{window}))", "kind").items() if v > 0},
+        "errors_5xx_by_path": {k: _count(v) for k, v in prom.table(f'sum by (path) (increase(http_requests_total{{status=~"5.."}}{window}))', "path").items() if v > 0},
+        "requests_by_path": {k: _count(v) for k, v in prom.table(f"sum by (path) (increase(http_requests_total{window}))", "path").items()},
+        "model_errors": {k: _count(v) for k, v in prom.table(f'sum by (model) (increase(llm_requests_total{{outcome="error"}}{window}))', "model").items() if v > 0},
+        "tool_errors": {k: _count(v) for k, v in _pairs(prom, f'sum by (tool, outcome) (increase(agent_tool_calls_total{{outcome!="pending"}}{window}))', ("tool", "outcome")).items() if v > 0},
+        "retries": {k: _count(v) for k, v in prom.table(f"sum by (kind) (increase(agent_retries_total{window}))", "kind").items() if v > 0},
     }
     return ToolResult(True, f"ошибки за {period}", data)
 
@@ -142,8 +149,8 @@ def _tool_usage(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     window = f"[{period}]"
     usage = _pairs(_client(ctx), f"sum by (tool, outcome) (increase(agent_tool_calls_total{window}))", ("tool", "outcome"))
     total = sum(usage.values())
-    return ToolResult(True, f"вызовов инструментов за {period}: {total:.0f}",
-                      {"period": period, "total": _round(total), "by_tool": {k: _round(v) for k, v in usage.items()}})
+    return ToolResult(True, f"вызовов инструментов за {period}: {_count(total)}",
+                      {"period": period, "total": _count(total), "by_tool": {k: _count(v) for k, v in usage.items()}})
 
 
 def _budget_status(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
@@ -151,7 +158,7 @@ def _budget_status(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     data = {"balance_tokens": prom.table("gigachat_balance_tokens", "model")}
     for period in ("24h", "7d"):
         window = f"[{period}]"
-        data[f"tokens_{period}"] = {k: _round(v) for k, v in prom.table(f"sum by (model) (increase(llm_tokens_total{window}))", "model").items()}
+        data[f"tokens_{period}"] = {k: _count(v) for k, v in prom.table(f"sum by (model) (increase(llm_tokens_total{window}))", "model").items()}
         data[f"cost_rub_{period}"] = _round(prom.scalar(f"sum(increase(llm_cost_rubles_total{window}))"))
     balance = sum(data["balance_tokens"].values())
     return ToolResult(True, f"баланс GigaChat: {balance:,.0f} токенов; расход за 24 ч: {sum(data['tokens_24h'].values()):,.0f}".replace(",", " "), data)
