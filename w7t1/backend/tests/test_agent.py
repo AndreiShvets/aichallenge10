@@ -320,6 +320,29 @@ class AgentLoopTest(unittest.TestCase):
         self.assertEqual(len(model.seen), 0)
         self.assertFalse(make_agent(Scripted(say("Живой ответ")), small_talk=False).chat(DEVICE, "Спасибо")["reply"].startswith("Пожалуйста"))
 
+    def test_small_talk_in_the_middle_of_a_dialog_is_answered_by_a_rule(self) -> None:
+        model = Scripted(say("Тема задания w1t1 — авторизация."), say("Не должно прозвучать."))
+        agent = make_agent(model)
+        first = agent.chat(DEVICE, "Какая тема задания w1t1?")
+        thanks = agent.chat(DEVICE, "Спасибо!", first["conversation_id"])
+        self.assertEqual((thanks["answered_by"], thanks["model"], thanks["conversation_id"]), ("rule", "", first["conversation_id"]))
+        self.assertIn("Пожалуйста", thanks["reply"])
+        self.assertEqual(len(model.seen), 1)  # модель вызвана только один раз — на первый вопрос
+        after = agent.chat(DEVICE, "А какая тема w1t2?", first["conversation_id"])
+        self.assertEqual(after["answered_by"], "model")
+        self.assertEqual(len(model.seen), 2)  # история диалога сохранена
+
+    def test_small_talk_does_not_cancel_a_pending_confirmation(self) -> None:
+        model = Scripted(call("create_note", title="Порты", text="8799"))
+        agent = make_agent(model)
+        asked = agent.chat(DEVICE, "Сохрани заметку с портом трекера")
+        self.assertEqual(asked["status"], "confirm")
+        other = Scripted(say("Хорошо, отменил."))
+        agent.model = other
+        reply = agent.chat(DEVICE, "Спасибо", asked["conversation_id"])
+        self.assertEqual(reply["answered_by"], "model")
+        self.assertEqual(len(other.seen), 1)  # заявка закрыта, модель узнала, что операция не состоялась
+
 
 class StubModelTest(unittest.TestCase):
     def test_stub_walks_through_search_and_confirmed_creation(self) -> None:

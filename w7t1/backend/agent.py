@@ -223,14 +223,6 @@ class Agent:
     def chat(self, client_id: str, text: str, conversation_id: str | None = None) -> dict[str, Any]:
         """Реплика пользователя; новый диалог, если conversation_id не задан."""
         if conversation_id is None:
-            # Первая реплика: мелочи отвечаются правилом, повторные вопросы курса — из кэша, без модели.
-            greeting = small_talk_reply(text) if self.small_talk else None
-            if greeting is not None:
-                conversation = self._conversation(client_id, None)
-                with conversation.lock:
-                    conversation.messages.append({"role": "user", "content": text})
-                    conversation.messages.append({"role": "assistant", "content": greeting})
-                    return self._response(conversation, "answer", greeting, [], [], time.monotonic(), 0, answered_by="rule")
             cached = self._cached_turn(client_id, text) if self.cache is not None and not WRITE_INTENT.search(text) else None
             if cached is not None:
                 return cached
@@ -239,6 +231,13 @@ class Agent:
             if conversation.pending is not None:
                 # Пользователь не ответил на заявку и написал другое: модель должна узнать, что операция не состоялась.
                 self._close_pending(conversation, "Пользователь не подтвердил операцию и написал другое сообщение.")
+            else:
+                # Мелочь посреди диалога тоже не стоит вызова модели: ответ правилом.
+                greeting = small_talk_reply(text) if self.small_talk else None
+                if greeting is not None:
+                    conversation.messages.append({"role": "user", "content": text})
+                    conversation.messages.append({"role": "assistant", "content": greeting})
+                    return self._response(conversation, "answer", greeting, [], [], time.monotonic(), 0, answered_by="rule")
             conversation.messages.append({"role": "user", "content": text})
             return self._run(conversation)
 
