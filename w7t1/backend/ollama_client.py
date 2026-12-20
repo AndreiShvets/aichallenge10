@@ -151,10 +151,17 @@ class OllamaClient:
             conn.close()
 
     def _lines(self, path: str, body: dict[str, Any], token: CancelToken) -> Iterator[dict[str, Any]]:
-        """Построчный разбор ответа Ollama. Выходим только по done или по ошибке; без done ответ считаем оборванным."""
+        """Построчный разбор ответа Ollama. Выходим только по done или по ошибке; без done ответ считаем оборванным.
+
+        Таймаут сокета — пауза между кусками, а не весь ответ: поток может идти минутами, поэтому общий лимит
+        (self.timeout) считаем отдельно, иначе зависшая генерация держит запрос до конца.
+        """
+        deadline = time.monotonic() + self.timeout
         conn, resp = self._open("POST", path, body, token)
         try:
             while True:
+                if time.monotonic() > deadline:
+                    raise OllamaError(f"локальная модель не успела ответить за {self.timeout:g} с")
                 try:
                     raw = resp.readline()
                 except (OSError, http.client.HTTPException) as exc:
