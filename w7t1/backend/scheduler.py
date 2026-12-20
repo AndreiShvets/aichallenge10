@@ -88,13 +88,17 @@ class Scheduler:
         now = time.time() if now is None else now
         sent: list[str] = []
         self.update_balance(now)
+        health: dict[str, Any] | None = None
         if self.health is not None:
             try:
-                self.health()
+                health = self.health()
             except Exception as exc:  # noqa: BLE001 — проверка здоровья не должна ронять наблюдателя
                 self._log("health_error", error=str(exc)[:200])
+        # Компоненты — из свежего health(): датчик в Prometheus обновится только следующим сбором.
+        components = ({name: bool(health[name]["ok"]) for name in ("index", "local", "embedder", "cloud")}
+                      if isinstance(health, dict) else None)
         problems = find_problems(self.prometheus, self.settings.alert_error_ratio,
-                                 self.settings.token_budget_hour, self.settings.balance_min_tokens)
+                                 self.settings.token_budget_hour, self.settings.balance_min_tokens, components)
         signature = tuple(problems)
         if problems and (signature != self.alerted or now - self.alerted_at >= REMIND_AFTER):
             try:

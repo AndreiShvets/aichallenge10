@@ -225,15 +225,21 @@ class SchedulerTest(unittest.TestCase):
         self.assertEqual(scheduler.run_once(late + 24 * 3600), [DAILY_SUBJECT])
         self.assertEqual(len(self.letters()), 2)
 
-    def test_health_is_probed_on_every_pass(self) -> None:
+    def test_fresh_health_wins_over_a_stale_gauge(self) -> None:
+        # Датчик в Prometheus обновится только следующим сбором: компонент из health() виден сразу.
         probes = []
         self.fake.answers = {**ANSWERS, "by (status)": [series({"status": "200"}, 50)], "component_up": [series({"component": "local"}, 1)]}
         from observer import Observer
 
+        def probe() -> dict[str, Any]:
+            probes.append(1)
+            return {"local": {"ok": False}, "embedder": {"ok": True}, "index": {"ok": True}, "cloud": {"ok": True}}
+
         scheduler = Scheduler(self.settings, Prometheus(self.fake.url), Observer(None), Mailer(self.settings, self.outbox),
-                              quiet=True, health=lambda: probes.append(1))
-        scheduler.run_once(time.time())
+                              quiet=True, health=probe)
+        self.assertEqual(scheduler.run_once(time.time()), [ALERT_SUBJECT])
         self.assertEqual(probes, [1])
+        self.assertIn("компонент local недоступен", self.letters()[0])
 
     def test_balance_refreshes_from_the_api_once_in_six_hours_and_feeds_the_gauge(self) -> None:
         calls = []

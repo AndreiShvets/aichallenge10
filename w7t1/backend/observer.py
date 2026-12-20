@@ -250,8 +250,12 @@ def format_report(data: dict[str, Any], local_now: str, previous: dict[str, Any]
     return "\n".join(lines)
 
 
-def find_problems(prom: Prometheus, error_ratio: float, token_budget_hour: int, balance_min_tokens: int) -> list[str]:
-    """Пороговые проверки последнего окна: пусто — всё в норме. Тексты идут в письмо как есть."""
+def find_problems(prom: Prometheus, error_ratio: float, token_budget_hour: int, balance_min_tokens: int,
+                  components: dict[str, bool] | None = None) -> list[str]:
+    """Пороговые проверки последнего окна: пусто — всё в норме. Тексты идут в письмо как есть.
+
+    components — свежий результат health(), если он есть: датчик в Prometheus обновится только следующим сбором.
+    """
     problems: list[str] = []
     window = f"[{ALERT_WINDOW}]"
     try:
@@ -261,8 +265,9 @@ def find_problems(prom: Prometheus, error_ratio: float, token_budget_hour: int, 
         # Пять и меньше запросов за окно не считаются: доля на таком объёме — шум.
         if total > 5 and errors / total >= error_ratio:
             problems.append(f"доля ошибок 5xx за {ALERT_WINDOW} — {errors / total:.0%} ({_fmt(errors)} из {_fmt(total)} запросов)")
-        for component, value in prom.table("component_up", "component").items():
-            if value < 1:
+        states = components if components is not None else {name: value >= 1 for name, value in prom.table("component_up", "component").items()}
+        for component, up in states.items():
+            if not up:
                 problems.append(f"компонент {component} недоступен")
         model_errors = {k: v for k, v in prom.table(f'sum by (model) (increase(llm_requests_total{{outcome="error"}}{window}))', "model").items() if v >= 3}
         for model, value in model_errors.items():

@@ -226,8 +226,11 @@ def make_handler(route: Route) -> type[BaseHTTPRequestHandler]:
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # клиент ушёл до ответа: запрос уже записан в журнал, трейсбек не нужен
 
         def _internal(self, exc: BaseException) -> None:
             traceback.print_exc(file=sys.stderr)
